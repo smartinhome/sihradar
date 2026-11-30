@@ -118,7 +118,9 @@ def sensors():
                   "targets": [dict(t, m=int(abs(t["v"]) >= 15), h=0) for t in targets],
                   "rt": [[t["x"] + random.randint(-150, 150), t["y"] + random.randint(-150, 150)] for t in targets]},
         "bme": {"online": True, "chip": "BME688", "addr": 119, "t": 22.4 + math.sin(t / 60) * 0.3,
-                "h": 46.2, "p": 1012.8, "gas": 84.3 + t / 30, "gas_ok": t > 6, "n": int(t / 3)},
+                "h": 46.2, "p": 1012.8, "gas": 84.3 + t / 30, "gas_ok": t > 6, "n": int(t / 3),
+                "iaq": -1 if t < 8 else 42 + 60 * (1 + math.sin(t / 25)), "aqp": 88, "aqs": 0 if t < 8 else 2,
+                "aqh": 5, "traw": 24.6, "toff": STATE.get("toff", 0.0)},
     }
 
 
@@ -236,6 +238,12 @@ class H(BaseHTTPRequestHandler):
             else:
                 return self.send(400, {"ok": False, "error": "Nieznane polecenie"})
             return self.send(200, learn_status())
+        if p == "/api/bme":
+            if "toff" in body:
+                if not -10 <= body["toff"] <= 10:
+                    return self.send(400, {"ok": False, "error": "Korekta od -10 do +10 °C."})
+                STATE["toff"] = round(body["toff"], 1)
+            return self.send(200, {"ok": True})
         if p == "/api/radar":
             if body.get("action") not in ("restart", "factory"):
                 return self.send(400, {"ok": False, "error": "Nieznane polecenie"})

@@ -8,7 +8,8 @@ Wersja 0.1 udostępnia przez przeglądarkę:
   odległość, kąt, prędkość) z widokiem pola radaru na żywo,
 - plan pokoju ze strefami obecności i strefami pomijanymi oraz obecność liczoną w module
   (z pamięcią osoby, która siedzi bez ruchu),
-- odczyty z BME688: temperaturę, wilgotność, ciśnienie i rezystancję gazu,
+- odczyty z BME688: temperaturę, wilgotność, ciśnienie, rezystancję gazu i indeks
+  jakości powietrza 0–500,
 - konfigurację Wi-Fi: wyszukiwanie sieci, sprawdzenie hasła i nowy adres modułu,
 - informacje o module i restart.
 
@@ -152,6 +153,32 @@ W zakładce Radar są przyciski **Restart radaru** i **Ustawienia fabryczne rada
 Ustawienia fabryczne kasują to, co zapisano w samym radarze (np. aplikacją HLKRadarTool).
 Plan pokoju i strefy SIH Radar zostają.
 
+## Jakość powietrza
+
+Pulpit pokazuje **indeks jakości powietrza 0–500** w tej samej skali co Bosch BSEC:
+0–50 bardzo dobra, 51–100 dobra, 101–150 lekko zanieczyszczone, 151–200 średnio,
+201–250 mocno, 251–350 bardzo mocno, ponad 350 ekstremalnie. Powyżej 150 panel radzi
+przewietrzyć pokój.
+
+To własny algorytm, bez biblioteki Bosch BSEC2: jej licencja nie pozwala rozpowszechniać
+skompilowanego firmware (a SIH Radar aktualizuje się z wydań na GitHubie), nie ma też
+wersji dla ESP32-C6. Dlatego nie ma ekwiwalentu CO2 ani bVOC – to zamknięte modele
+Boscha. Jak działa indeks:
+- rezystancja warstwy gazowej spada, gdy w powietrzu są lotne związki (oddech,
+  gotowanie, farby, środki czystości); liczy się jej stosunek do nauczonego
+  „czystego powietrza” w Twoim pokoju (na Pulpicie: „% czystego powietrza”),
+- baza szybko rośnie, gdy powietrze jest czystsze niż dotąd, i powoli (ok. 2 dni) opada,
+  nadążając za starzeniem się czujnika,
+- 75% wagi ma gaz, 25% wilgotność (najlepiej 40%),
+- etapy: nagrzewanie (5 min po starcie), nauka (pierwsza godzina – wynik niepewny),
+  kalibracja (pierwsza doba), skalibrowany. Baza zapisuje się w module co 6 h, więc po
+  restarcie indeks jest od razu skalibrowany.
+
+W zakładce **System**, karta **Czujnik powietrza**:
+- **korekta temperatury** – czujnik w obudowie grzeje się od płytki i radaru; jeśli
+  pokazuje o 2 °C za dużo, wpisz -2 (wilgotność przeliczy się sama, wzorem Magnusa),
+- **Ucz jakość powietrza od nowa** – np. po przeniesieniu czujnika do innego pokoju.
+
 ## Aktualizacje
 
 Zakładka **Aktualizacje** w panelu działa jak w SIHOS17:
@@ -194,7 +221,8 @@ Otwórz http://localhost:8718. Opcja `--ap` udaje pierwsze uruchomienie. Hasło
 urwane ramki, odczyt wersji), obliczenia BME688 oraz logikę obecności: przeliczanie na
 plan, strefy pomijane, pamięć osoby nieruchomej, rozpoznawanie wyjścia oraz filtry
 (wygładzanie, przytrzymanie zgubionego celu, odsiew duchów, histereza stref),
-stałe numery osób, strefy zakłóceń i drzwi, naukę pustego pokoju i zawieszone cele. Uruchamia się je w GitHub Actions
+stałe numery osób, strefy zakłóceń i drzwi, naukę pustego pokoju, zawieszone cele
+oraz indeks jakości powietrza (nagrzewanie, nauka bazy, wilgotność, korekta temperatury). Uruchamia się je w GitHub Actions
 przed kompilacją firmware.
 
 ## API
@@ -213,6 +241,7 @@ przed kompilacją firmware.
 | GET | `/api/zones` | ustawienia obecności i strefy |
 | POST | `/api/zones` | `{"cfg":{"dist":6000,"hold":30,"zoff":5,"latch":30,"exit":400,"mem":true,"room":true},"zones":[{"name":"Kanapa","t":1,"x1":2600,"y1":1200,"x2":3800,"y2":2400}]}` (`t`: 1 obecność, 2 pomijaj, 3 zakłócenia, 4 drzwi; mm na planie) |
 | POST | `/api/radar` | `{"action":"restart"}` albo `{"action":"factory"}` |
+| POST | `/api/bme` | `{"toff":-1.5}` (korekta temperatury) albo `{"action":"aq_reset"}` |
 | GET | `/api/learn` | nauka pustego pokoju: stan, pozostały czas, siatka pól z odbiciami |
 | POST | `/api/learn` | `{"action":"start"}`, `{"action":"cancel"}` albo `{"action":"clear"}` |
 | POST | `/api/ota/github` | aktualizacja z GitHuba (`?channel=beta&tag=…`, bez parametrów = oficjalna) |

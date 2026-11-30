@@ -131,9 +131,11 @@ static int sensors_json(char *buf, int cap) {
     if (n < cap) {
         n += snprintf(buf + n, cap - n,
             "]},\"bme\":{\"online\":%s,\"chip\":\"%s\",\"addr\":%u,\"t\":%.2f,\"h\":%.1f,"
-            "\"p\":%.1f,\"gas\":%.1f,\"gas_ok\":%s,\"n\":%lu},\"pres\":",
+            "\"p\":%.1f,\"gas\":%.1f,\"gas_ok\":%s,\"n\":%lu,\"iaq\":%.0f,\"aqp\":%.0f,"
+            "\"aqs\":%u,\"aqh\":%lu,\"traw\":%.2f,\"toff\":%.1f},\"pres\":",
             b.online ? "true" : "false", b.chip, b.addr, b.temp_c, b.hum_pct, b.press_hpa,
-            b.gas_kohm, b.gas_valid ? "true" : "false", (unsigned long)b.samples);
+            b.gas_kohm, b.gas_valid ? "true" : "false", (unsigned long)b.samples,
+            b.iaq, b.gas_pct, b.aq_stage, (unsigned long)(b.aq_learned_s / 3600), b.temp_raw_c, b.temp_off_c);
     }
     if (n < cap) n += presence_json(buf + n, cap - n);
     if (n < cap) n += snprintf(buf + n, cap - n, "}");
@@ -357,6 +359,22 @@ static esp_err_t h_learn_set(httpd_req_t *req) {
     if (!act) return send_err(req, "400 Bad Request", "Nieznane polecenie");
     presence_learn(act);
     return h_learn_get(req);
+}
+
+// {"toff":-1.5} - korekta temperatury, {"action":"aq_reset"} - nauka powietrza od nowa
+static esp_err_t h_bme(httpd_req_t *req) {
+    cJSON *j = read_json(req);
+    if (!j) return send_err(req, "400 Bad Request", "Nieprawidłowe dane");
+    const cJSON *t = cJSON_GetObjectItem(j, "toff");
+    const cJSON *a = cJSON_GetObjectItem(j, "action");
+    const char *err = NULL;
+    bool done = false;
+    if (cJSON_IsNumber(t)) { err = bme688_set_temp_offset((float)t->valuedouble); done = true; }
+    if (cJSON_IsString(a) && strcmp(a->valuestring, "aq_reset") == 0) { bme688_aq_reset(); done = true; }
+    cJSON_Delete(j);
+    if (!done) err = "Nieznane polecenie";
+    if (err) return send_err(req, "400 Bad Request", err);
+    return send_json(req, "{\"ok\":true}");
 }
 
 // {"action":"restart"|"factory"} - serwis radaru
@@ -629,6 +647,7 @@ void api_register_handlers(httpd_handle_t server) {
         { .uri = "/api/zones",        .method = HTTP_GET,  .handler = h_zones_get },
         { .uri = "/api/zones",        .method = HTTP_POST, .handler = h_zones_set },
         { .uri = "/api/radar",        .method = HTTP_POST, .handler = h_radar },
+        { .uri = "/api/bme",          .method = HTTP_POST, .handler = h_bme },
         { .uri = "/api/learn",        .method = HTTP_GET,  .handler = h_learn_get },
         { .uri = "/api/learn",        .method = HTTP_POST, .handler = h_learn_set },
         { .uri = "/api/ota/github",   .method = HTTP_POST, .handler = h_ota_github },

@@ -1,10 +1,14 @@
 #include "bme688.h"
 #include "bme68x_calc.h"
+#include "aq.h"
+#include "nvs_config.h"
+#include "nvs.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <math.h>
 #include <string.h>
 
 static const char *TAG = "BME688";
@@ -31,6 +35,18 @@ static const char *TAG = "BME688";
 #define HEAT_MS        150
 #define PERIOD_MS      3000
 #define STALE_US       10000000   // pomiar starszy niz 10 s = czujnik niedostepny
+#define AQ_KEY         "aq"
+#define AQ_VER         1
+#define AQ_SAVE_S      21600      // baza jakosci powietrza zapisywana co 6 h
+
+// Zapis w NVS: korekta temperatury i nauczona baza "czystego powietrza"
+// (po restarcie indeks jest od razu skalibrowany, tylko czujnik sie nagrzewa)
+typedef struct {
+    uint8_t  ver, rsv;
+    int16_t  toff_x10;
+    float    base;
+    uint32_t learned_s;
+} aq_blob_t;
 
 static int                     s_sda, s_scl;
 static i2c_master_bus_handle_t s_bus = NULL;
@@ -40,6 +56,36 @@ static bool                    s_high = true;   // BME688 = wariant "gas high"
 static bme688_data_t           s_data;
 static int64_t                 s_last_us = 0;
 static portMUX_TYPE            s_mux = portMUX_INITIALIZER_UNLOCKED;
+static aq_state_t              s_aq;
+static float                   s_toff = 0;        // korekta temperatury
+static volatile bool           s_save_req = false, s_reset_req = false;
+static uint32_t                s_saved_s = 0;     // learned_s przy ostatnim zapisie
+
+static void aq_load(void) {
+    aq_init(&s_aq, 0, 0);
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    aq_blob_t b;
+    size_t sz = sizeof(b);
+    if (nvs_get_blob(h, AQ_KEY, &b, &sz) == ESP_OK && sz == sizeof(b) && b.ver == AQ_VER) {
+        s_toff = b.toff_x10 / 10.0f;
+        aq_init(&s_aq, b.base, b.learned_s);
+        s_saved_s = b.learned_s;
+        ESP_LOGI(TAG, "Baza powietrza %.0f kOhm, uczona %lu h, korekta %.1f C",
+                 b.base / 1000, (unsigned long)(b.learned_s / 3600), s_toff);
+    }
+    nvs_close(h);
+}
+
+static void aq_save(void) {
+    aq_blob_t b = { .ver = AQ_VER, .toff_x10 = (int16_t)lroundf(s_toff * 10),
+                    .base = s_aq.base, .learned_s = s_aq.learned_s };
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, AQ_KEY, &b, sizeof(b)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+    s_saved_s = s_aq.learned_s;
+}
 
 static esp_err_t rd(uint8_t reg, uint8_t *buf, size_t len) {
     return i2c_master_transmit_receive(s_dev, &reg, 1, buf, len, 100);
@@ -102,7 +148,7 @@ static bool find_sensor(void) {
 // Jeden pomiar w trybie wymuszonym (forced): czujnik mierzy raz i zasypia.
 static bool measure(void) {
     int8_t amb = 25;
-    if (s_data.samples) amb = (int8_t)s_data.temp_c;
+    if (s_data.samples) amb = (int8_t)s_data.temp_raw_c;
     if (wr(REG_CTRL_HUM, OS_H) != ESP_OK) return false;
     wr(REG_CONFIG, FILTER << 2);
     wr(REG_RES_HEAT0, bme68x_heater_res(&s_cal, HEAT_C, amb));
@@ -143,12 +189,25 @@ static bool measure(void) {
         if (gas_ok) gas = bme68x_gas_low(&s_cal, adc_g, f[14] & 0x0F);
     }
 
+    // Korekta temperatury: czujnik w obudowie grzeje sie od ESP i radaru.
+    // Ta sama para wodna przy nizszej temperaturze = wyzsza wilgotnosc.
+    float tc = t + s_toff;
+    float hc = s_toff != 0 ? aq_rh_corr(h, t, tc) : h;
+    aq_out_t aq;
+    aq_update(&s_aq, gas, gas_ok, hc, PERIOD_MS / 1000.0f, &aq);
+
     portENTER_CRITICAL(&s_mux);
-    s_data.temp_c = t;
-    s_data.hum_pct = h;
+    s_data.temp_raw_c = t;
+    s_data.temp_off_c = s_toff;
+    s_data.temp_c = tc;
+    s_data.hum_pct = hc;
     s_data.press_hpa = p / 100.0f;
     s_data.gas_valid = gas_ok;
     if (gas_ok) s_data.gas_kohm = gas / 1000.0f;
+    s_data.iaq = aq.iaq;
+    s_data.gas_pct = aq.gas_pct;
+    s_data.aq_stage = aq.stage;
+    s_data.aq_learned_s = s_aq.learned_s;
     s_data.samples++;
     s_last_us = esp_timer_get_time();
     portEXIT_CRITICAL(&s_mux);
@@ -162,9 +221,22 @@ static void bme_task(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(10000));
             continue;
         }
+        if (s_reset_req) {
+            s_reset_req = false;
+            aq_init(&s_aq, 0, 0);
+            s_aq.run_s = AQ_WARMUP_S;          // czujnik juz nagrzany
+            s_save_req = true;
+            ESP_LOGI(TAG, "Jakosc powietrza - nauka od nowa");
+        }
         if (!measure()) {
             ESP_LOGW(TAG, "Czujnik przestal odpowiadac");
             drop_device();
+        }
+        // zapis bazy co 6 h nauki, po pierwszej godzinie i na zyczenie z panelu
+        if (s_save_req || s_aq.learned_s - s_saved_s >= AQ_SAVE_S ||
+            (s_saved_s < 3600 && s_aq.learned_s >= 3600)) {
+            s_save_req = false;
+            aq_save();
         }
         vTaskDelay(pdMS_TO_TICKS(PERIOD_MS));
     }
@@ -174,6 +246,8 @@ void bme688_init(int pin_sda, int pin_scl) {
     s_sda = pin_sda;
     s_scl = pin_scl;
     memset(&s_data, 0, sizeof(s_data));
+    s_data.iaq = -1;
+    aq_load();
     i2c_master_bus_config_t bc = {
         .i2c_port = 0,
         .sda_io_num = s_sda,
@@ -196,4 +270,15 @@ void bme688_get(bme688_data_t *out) {
     int64_t last = s_last_us;
     portEXIT_CRITICAL(&s_mux);
     out->online = s_dev && last && (esp_timer_get_time() - last) < STALE_US;
+}
+
+const char *bme688_set_temp_offset(float off) {
+    if (!(off >= -10.0f && off <= 10.0f)) return "Korekta od -10 do +10 °C.";
+    s_toff = roundf(off * 10) / 10;
+    s_save_req = true;
+    return NULL;
+}
+
+void bme688_aq_reset(void) {
+    s_reset_req = true;
 }

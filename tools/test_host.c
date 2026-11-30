@@ -8,6 +8,7 @@
 #include "ld2450_proto.h"
 #include "bme68x_calc.h"
 #include "presence_core.h"
+#include "aq.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -432,10 +433,46 @@ static void test_presence(void) {
     CHECK(pz_check_zone(&z, NULL) != NULL);
 }
 
+// --- jakosc powietrza (wlasny indeks) ---
+static void test_aq(void) {
+    aq_state_t s;
+    aq_out_t o;
+    aq_init(&s, 0, 0);
+    // nagrzewanie: 5 min bez indeksu, pomiary nie trafiaja do bazy
+    for (int k = 0; k < 99; k++) aq_update(&s, 20000 + k * 500, true, 40, 3, &o);
+    CHECK(o.stage == AQ_WARMUP && o.iaq < 0 && s.base == 0);
+    // czyste powietrze 2 h przy 40%: indeks bliski 0, nauka, potem kalibracja
+    for (int k = 0; k < 2400; k++) aq_update(&s, 120000, true, 40, 3, &o);
+    CHECK(o.stage == AQ_CALIB && o.iaq < 10 && o.gas_pct > 99);
+    CHECK(s.base > 110000 && s.base < 125000);
+    // gotowanie: rezystancja spada do polowy - indeks "srednio zanieczyszczone"
+    for (int k = 0; k < 40; k++) aq_update(&s, 60000, true, 40, 3, &o);
+    printf("AQ: polowa bazy -> IAQ %.0f, %.0f%%\n", o.iaq, o.gas_pct);
+    CHECK(o.iaq > 170 && o.iaq < 200);
+    // baza nie spada od razu (kilka minut zlego powietrza to nie nowa norma)
+    CHECK(s.base > 110000);
+    // wilgotnosc 70% przy czystym powietrzu - indeks troche wyzszy
+    for (int k = 0; k < 60; k++) aq_update(&s, 120000, true, 70, 3, &o);
+    CHECK(o.iaq > 40 && o.iaq < 80);
+    // zapisana baza po restarcie: od razu skalibrowany po nagrzaniu
+    aq_init(&s, 118000, 90000);
+    for (int k = 0; k < 101; k++) aq_update(&s, 118000, true, 40, 3, &o);
+    CHECK(o.stage == AQ_READY && o.iaq < 10);
+    // brak poprawnego pomiaru gazu nie psuje bazy
+    float b0 = s.base;
+    aq_update(&s, 0, false, 40, 3, &o);
+    CHECK(s.base == b0);
+    // korekta temperatury: plytka grzeje o 2 st. -> wilgotnosc wyzsza
+    float rh = aq_rh_corr(40, 26, 24);
+    CHECK(rh > 44 && rh < 46);
+    CHECK(aq_rh_corr(95, 30, 20) == 100);
+}
+
 int main(void) {
     test_ld2450();
     test_bme();
     test_presence();
+    test_aq();
     if (fails) { printf("%d bledow\n", fails); return 1; }
     printf("OK - wszystkie testy przeszly\n");
     return 0;
