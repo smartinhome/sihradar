@@ -8,6 +8,14 @@
 #define HUM_IDEAL   40.0f
 #define GAS_W       75.0f
 #define HUM_W       25.0f
+#define VOC_CLEAN   0.5f          // ppm w czystym powietrzu
+#define VOC_BETA    0.6f          // Rs/R0 = (C/C0)^-beta
+#define VOC_MAX     100.0f
+#define HUM_K       0.05f         // ln(R) spada o tyle na 1 g/m3 wilgoci wiecej
+#define AH_TAU_S    86400.0f      // srednia wilgotnosc bezwzgledna z ok. doby
+#define CO2_CLEAN   400.0f
+#define CO2_PER_X2  600.0f        // + tyle ppm na kazde podwojenie bVOC
+#define CO2_MAX     5000.0f
 
 void aq_init(aq_state_t *s, float base, uint32_t learned_s) {
     memset(s, 0, sizeof(*s));
@@ -24,8 +32,23 @@ static uint8_t stage_of(const aq_state_t *s) {
     return AQ_READY;
 }
 
-void aq_update(aq_state_t *s, float gas, bool gas_ok, float hum, float dt, aq_out_t *o) {
+float aq_abs_hum(float rh, float t) {
+    float e = rh / 100.0f * 6.112f * expf(17.62f * t / (243.12f + t));   // hPa
+    return 216.7f * e / (273.15f + t);
+}
+
+static void out_est(const aq_state_t *s, aq_out_t *o) {
+    o->bvoc = s->bvoc > 0 ? s->bvoc : -1;
+    o->co2 = -1;
+    if (o->bvoc > 0) {
+        float c = CO2_CLEAN + CO2_PER_X2 * log2f(o->bvoc / VOC_CLEAN);
+        o->co2 = c < CO2_CLEAN ? CO2_CLEAN : (c > CO2_MAX ? CO2_MAX : c);
+    }
+}
+
+void aq_update(aq_state_t *s, float gas, bool gas_ok, float hum, float temp, float dt, aq_out_t *o) {
     s->run_s += (uint32_t)(dt + 0.5f);
+    out_est(s, o);
     o->iaq = s->iaq_init ? s->iaq : -1;
     o->gas_pct = s->base > 0 ? fminf(gas / s->base, 1.0f) * 100.0f : 0;
     o->stage = stage_of(s);
@@ -52,9 +75,21 @@ void aq_update(aq_state_t *s, float gas, bool gas_ok, float hum, float dt, aq_ou
     if (!s->iaq_init) { s->iaq = raw; s->iaq_init = true; }
     else s->iaq += (raw - s->iaq) * SMOOTH;
 
+    // bVOC: pomiar skompensowany wzgledem sredniej wilgotnosci bezwzglednej
+    // (wilgotniejsze powietrze obniza rezystancje, choc VOC jest tyle samo)
+    float ah = aq_abs_hum(hum, temp);
+    if (s->ah_base <= 0) s->ah_base = ah;
+    else s->ah_base += (ah - s->ah_base) * fminf(dt / AH_TAU_S, 1.0f);
+    float rc = gas * expf(HUM_K * (ah - s->ah_base)) / s->base;
+    if (rc > 1) rc = 1;
+    float voc = VOC_CLEAN * powf(1.0f / rc, 1.0f / VOC_BETA);
+    if (voc > VOC_MAX) voc = VOC_MAX;
+    s->bvoc = s->bvoc > 0 ? s->bvoc + (voc - s->bvoc) * SMOOTH : voc;
+
     o->iaq = s->iaq;
     o->gas_pct = ratio * 100.0f;
     o->stage = stage_of(s);
+    out_est(s, o);
 }
 
 static float es(float t) { return 6.112f * expf(17.62f * t / (243.12f + t)); }

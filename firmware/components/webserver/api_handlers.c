@@ -132,10 +132,11 @@ static int sensors_json(char *buf, int cap) {
         n += snprintf(buf + n, cap - n,
             "]},\"bme\":{\"online\":%s,\"chip\":\"%s\",\"addr\":%u,\"t\":%.2f,\"h\":%.1f,"
             "\"p\":%.1f,\"gas\":%.1f,\"gas_ok\":%s,\"n\":%lu,\"iaq\":%.0f,\"aqp\":%.0f,"
-            "\"aqs\":%u,\"aqh\":%lu,\"traw\":%.2f,\"toff\":%.1f},\"pres\":",
+            "\"aqs\":%u,\"aqh\":%lu,\"traw\":%.2f,\"toff\":%.1f,\"voc\":%.2f,\"co2\":%.0f},\"pres\":",
             b.online ? "true" : "false", b.chip, b.addr, b.temp_c, b.hum_pct, b.press_hpa,
             b.gas_kohm, b.gas_valid ? "true" : "false", (unsigned long)b.samples,
-            b.iaq, b.gas_pct, b.aq_stage, (unsigned long)(b.aq_learned_s / 3600), b.temp_raw_c, b.temp_off_c);
+            b.iaq, b.gas_pct, b.aq_stage, (unsigned long)(b.aq_learned_s / 3600), b.temp_raw_c, b.temp_off_c,
+            b.bvoc_ppm, b.co2_ppm);
     }
     if (n < cap) n += presence_json(buf + n, cap - n);
     if (n < cap) n += snprintf(buf + n, cap - n, "}");

@@ -262,6 +262,8 @@ canvas{display:block;width:100%}
           <div class="tile"><span>Wilgotność</span><b id="v-h">--<small>%</small></b></div>
           <div class="tile"><span>Ciśnienie</span><b id="v-p">--<small>hPa</small></b></div>
           <div class="tile"><span>Rezystancja gazu</span><b id="v-g">--<small>kΩ</small></b><i id="v-gi">&nbsp;</i></div>
+          <div class="tile" title="Szacunek z czujnika gazu przy założeniu, że źródłem są ludzie (oddech) – jak CO2 equivalent w Bosch BSEC. To nie jest pomiar CO2: liczby mogą się mylić nawet 2 razy, trend jest wiarygodny."><span>CO2 – szacunek</span><b id="v-co2">--<small>ppm</small></b><i id="v-co2i">&nbsp;</i></div>
+          <div class="tile" title="Lotne związki organiczne (oddech, gotowanie, środki czystości) – szacunek z rezystancji gazu względem czystego powietrza, z kompensacją wilgotności."><span>bVOC – szacunek</span><b id="v-voc">--<small>ppm</small></b><i id="v-voci">&nbsp;</i></div>
         </div>
         <div class="warnbox" id="bme-warn">Nie znaleziono czujnika BME688. Sprawdź przewody: <b>SDA → GP20</b>, <b>SCL → GP21</b>, zasilanie <b>3V3</b> i GND. Moduł szuka czujnika co 10 s.</div>
       </div>
@@ -645,6 +647,13 @@ function onSensors(d){
   setVal('v-h', b.online ? nf(b.h, 0) : '--', '%');
   setVal('v-p', b.online ? nf(b.p, 0) : '--', 'hPa');
   setVal('v-g', b.online && b.gas_ok ? nf(b.gas, b.gas < 100 ? 1 : 0) : '--', 'kΩ');
+  // szacunki z czujnika gazu (nie pomiar) - pokazujemy z "≈", zaokrąglone
+  var est = b.online && b.co2 !== undefined && b.co2 > 0;
+  setVal('v-co2', est ? '≈ ' + (Math.round(b.co2 / 50) * 50).toLocaleString('pl-PL') : '--', 'ppm');
+  setVal('v-voc', est ? '≈ ' + nf(b.voc, b.voc < 10 ? 1 : 0) : '--', 'ppm');
+  $('v-co2i').textContent = !est ? (b.online ? 'po nagrzaniu czujnika' : ' ') :
+    b.co2 < 800 ? 'świeże powietrze' : b.co2 < 1200 ? 'w normie' : b.co2 < 2000 ? 'duszno – przewietrz' : 'bardzo duszno';
+  $('v-voci').textContent = est ? (b.aqs < 2 ? 'niepewny – czujnik się uczy' : 'z oddechu, gotowania, chemii') : ' ';
   aqRender(b);
   $('v-gi').textContent = b.online ? (b.gas_ok ? (b.aqs > 0 ? nf(b.aqp, 0) + '% czystego powietrza' : 'wyższa = czystsze powietrze') : 'nagrzewanie czujnika…') : ' ';
   // cele

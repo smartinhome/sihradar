@@ -194,7 +194,7 @@ static bool measure(void) {
     float tc = t + s_toff;
     float hc = s_toff != 0 ? aq_rh_corr(h, t, tc) : h;
     aq_out_t aq;
-    aq_update(&s_aq, gas, gas_ok, hc, PERIOD_MS / 1000.0f, &aq);
+    aq_update(&s_aq, gas, gas_ok, hc, tc, PERIOD_MS / 1000.0f, &aq);
 
     portENTER_CRITICAL(&s_mux);
     s_data.temp_raw_c = t;
@@ -207,6 +207,8 @@ static bool measure(void) {
     s_data.iaq = aq.iaq;
     s_data.gas_pct = aq.gas_pct;
     s_data.aq_stage = aq.stage;
+    s_data.bvoc_ppm = aq.bvoc;
+    s_data.co2_ppm = aq.co2;
     s_data.aq_learned_s = s_aq.learned_s;
     s_data.samples++;
     s_last_us = esp_timer_get_time();
@@ -246,7 +248,7 @@ void bme688_init(int pin_sda, int pin_scl) {
     s_sda = pin_sda;
     s_scl = pin_scl;
     memset(&s_data, 0, sizeof(s_data));
-    s_data.iaq = -1;
+    s_data.iaq = s_data.bvoc_ppm = s_data.co2_ppm = -1;
     aq_load();
     i2c_master_bus_config_t bc = {
         .i2c_port = 0,

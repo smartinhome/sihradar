@@ -120,7 +120,9 @@ def sensors():
         "bme": {"online": True, "chip": "BME688", "addr": 119, "t": 22.4 + math.sin(t / 60) * 0.3,
                 "h": 46.2, "p": 1012.8, "gas": 84.3 + t / 30, "gas_ok": t > 6, "n": int(t / 3),
                 "iaq": -1 if t < 8 else 42 + 60 * (1 + math.sin(t / 25)), "aqp": 88, "aqs": 0 if t < 8 else 2,
-                "aqh": 5, "traw": 24.6, "toff": STATE.get("toff", 0.0)},
+                "aqh": 5, "traw": 24.6, "toff": STATE.get("toff", 0.0),
+                "voc": -1 if t < 8 else 0.9 + 0.6 * (1 + math.sin(t / 25)),
+                "co2": -1 if t < 8 else 900 + 500 * (1 + math.sin(t / 25))},
     }
 
 

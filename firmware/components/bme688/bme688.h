@@ -14,6 +14,8 @@ typedef struct {
     float   iaq;          // indeks jakosci powietrza 0-500, -1 = jeszcze brak
     float   gas_pct;      // rezystancja gazu jako % "czystego powietrza"
     uint8_t aq_stage;     // AQ_WARMUP / AQ_LEARN / AQ_CALIB / AQ_READY (aq.h)
+    float   bvoc_ppm;     // szacunek lotnych zwiazkow (oddech), -1 = brak
+    float   co2_ppm;      // szacunek CO2 z bVOC (nie pomiar), -1 = brak
     uint32_t aq_learned_s;
     uint8_t addr;         // 0x76 / 0x77, 0 = nie znaleziono
     char    chip[8];      // "BME688" / "BME680"

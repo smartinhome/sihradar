@@ -162,8 +162,7 @@ przewietrzyć pokój.
 
 To własny algorytm, bez biblioteki Bosch BSEC2: jej licencja nie pozwala rozpowszechniać
 skompilowanego firmware (a SIH Radar aktualizuje się z wydań na GitHubie), nie ma też
-wersji dla ESP32-C6. Dlatego nie ma ekwiwalentu CO2 ani bVOC – to zamknięte modele
-Boscha. Jak działa indeks:
+wersji dla ESP32-C6. Jak działa indeks:
 - rezystancja warstwy gazowej spada, gdy w powietrzu są lotne związki (oddech,
   gotowanie, farby, środki czystości); liczy się jej stosunek do nauczonego
   „czystego powietrza” w Twoim pokoju (na Pulpicie: „% czystego powietrza”),
@@ -173,6 +172,18 @@ Boscha. Jak działa indeks:
 - etapy: nagrzewanie (5 min po starcie), nauka (pierwsza godzina – wynik niepewny),
   kalibracja (pierwsza doba), skalibrowany. Baza zapisuje się w module co 6 h, więc po
   restarcie indeks jest od razu skalibrowany.
+
+**CO2 i bVOC to szacunki, nie pomiar** (na Pulpicie ze znakiem „≈”). BME688 nie mierzy
+CO2 – tak samo „CO2 equivalent” w BSEC jest tylko przeliczeniem z lotnych związków:
+- **bVOC** – czujniki gazu mają rezystancję potęgowo zależną od stężenia
+  (R/R0 ≈ (C/C0)^-0,6); czyste powietrze to 0,5 ppm. Wilgotność obniża rezystancję, więc
+  pomiar jest kompensowany względem średniej wilgotności bezwzględnej z ostatniej doby
+  (prysznic za ścianą nie podbija bVOC),
+- **CO2** – przeliczenie z bVOC przy założeniu, że źródłem są ludzie (oddech): 400 ppm
+  w czystym powietrzu, +600 ppm na każde podwojenie bVOC. Nie widzi CO2 bez lotnych
+  związków (np. ze spalania), za to perfumy czy gotowanie go podbiją,
+- trend jest wiarygodny („robi się duszno”), same liczby mogą się mylić nawet 2 razy.
+  Prawdziwy pomiar CO2 daje np. czujnik Sensirion SCD41.
 
 W zakładce **System**, karta **Czujnik powietrza**:
 - **korekta temperatury** – czujnik w obudowie grzeje się od płytki i radaru; jeśli

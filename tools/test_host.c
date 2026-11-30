@@ -439,28 +439,44 @@ static void test_aq(void) {
     aq_out_t o;
     aq_init(&s, 0, 0);
     // nagrzewanie: 5 min bez indeksu, pomiary nie trafiaja do bazy
-    for (int k = 0; k < 99; k++) aq_update(&s, 20000 + k * 500, true, 40, 3, &o);
-    CHECK(o.stage == AQ_WARMUP && o.iaq < 0 && s.base == 0);
+    for (int k = 0; k < 99; k++) aq_update(&s, 20000 + k * 500, true, 40, 22, 3, &o);
+    CHECK(o.stage == AQ_WARMUP && o.iaq < 0 && s.base == 0 && o.bvoc < 0 && o.co2 < 0);
     // czyste powietrze 2 h przy 40%: indeks bliski 0, nauka, potem kalibracja
-    for (int k = 0; k < 2400; k++) aq_update(&s, 120000, true, 40, 3, &o);
+    for (int k = 0; k < 2400; k++) aq_update(&s, 120000, true, 40, 22, 3, &o);
     CHECK(o.stage == AQ_CALIB && o.iaq < 10 && o.gas_pct > 99);
     CHECK(s.base > 110000 && s.base < 125000);
     // gotowanie: rezystancja spada do polowy - indeks "srednio zanieczyszczone"
-    for (int k = 0; k < 40; k++) aq_update(&s, 60000, true, 40, 3, &o);
+    for (int k = 0; k < 40; k++) aq_update(&s, 60000, true, 40, 22, 3, &o);
     printf("AQ: polowa bazy -> IAQ %.0f, %.0f%%\n", o.iaq, o.gas_pct);
     CHECK(o.iaq > 170 && o.iaq < 200);
+    printf("AQ: polowa bazy -> bVOC %.2f ppm, CO2 %.0f ppm\n", o.bvoc, o.co2);
+    CHECK(o.bvoc > 1.4f && o.bvoc < 1.8f);        // 0,5 * 2^(1/0,6)
+    CHECK(o.co2 > 1300 && o.co2 < 1500);
     // baza nie spada od razu (kilka minut zlego powietrza to nie nowa norma)
     CHECK(s.base > 110000);
     // wilgotnosc 70% przy czystym powietrzu - indeks troche wyzszy
-    for (int k = 0; k < 60; k++) aq_update(&s, 120000, true, 70, 3, &o);
+    for (int k = 0; k < 60; k++) aq_update(&s, 120000, true, 70, 22, 3, &o);
     CHECK(o.iaq > 40 && o.iaq < 80);
+    // czyste powietrze: bVOC 0,5 ppm, CO2 400 ppm
+    for (int k = 0; k < 60; k++) aq_update(&s, 120000, true, 40, 22, 3, &o);
+    CHECK(o.bvoc > 0.49f && o.bvoc < 0.55f && o.co2 < 450);
+    // sama wilgoc (prysznic obok): rezystancja spada jak od wilgoci - bVOC prawie bez zmian
+    {
+        float ah0 = aq_abs_hum(40, 22), ah1 = aq_abs_hum(75, 22);
+        float g = 120000 * expf(-0.05f * (ah1 - ah0));
+        for (int k = 0; k < 60; k++) aq_update(&s, g, true, 75, 22, 3, &o);
+        printf("AQ: wilgoc 40->75%% -> bVOC %.2f ppm (bez kompensacji %.2f)\n", o.bvoc,
+               0.5f * powf(120000 / g, 1 / 0.6f));
+        CHECK(o.bvoc < 0.6f);
+    }
+    CHECK(aq_abs_hum(50, 20) > 8.5f && aq_abs_hum(50, 20) < 8.8f);   // 8,6 g/m3
     // zapisana baza po restarcie: od razu skalibrowany po nagrzaniu
     aq_init(&s, 118000, 90000);
-    for (int k = 0; k < 101; k++) aq_update(&s, 118000, true, 40, 3, &o);
+    for (int k = 0; k < 101; k++) aq_update(&s, 118000, true, 40, 22, 3, &o);
     CHECK(o.stage == AQ_READY && o.iaq < 10);
     // brak poprawnego pomiaru gazu nie psuje bazy
     float b0 = s.base;
-    aq_update(&s, 0, false, 40, 3, &o);
+    aq_update(&s, 0, false, 40, 22, 3, &o);
     CHECK(s.base == b0);
     // korekta temperatury: plytka grzeje o 2 st. -> wilgotnosc wyzsza
     float rh = aq_rh_corr(40, 26, 24);
