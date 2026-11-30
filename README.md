@@ -69,6 +69,15 @@ Zakładka **Pomieszczenie**:
    pokoju, a w narożniku – na środek.
 3. Kierunek zmieniasz niebieskim uchwytem, przyciskami ±15° albo wpisując kąt.
 
+**Kalibracja rogami** (karta „Kalibracja położenia radaru”, pomysł z Everything Presence):
+zamiast przeciągać radar możesz stanąć kolejno w rogach pokoju (ok. 25 cm od obu ścian,
+przodem do radaru) i nacisnąć **Tu stoję** – moduł przez 5 s zbiera Twoją pozycję.
+Rogów przy ścianie z radarem radar zwykle nie widzi, więc je pomijasz; jest też punkt
+„środek pokoju”. Z 2 punktów panel wylicza położenie i kierunek radaru, z 3 i więcej
+także odwrócenie lewo/prawo (dopasowanie metodą najmniejszych kwadratów), i podaje
+średni błąd. Wynik trafia do planu – sprawdź go i zapisz w module. W pokoju musi być
+wtedy tylko jedna osoba.
+
 Zasięg (6 m) i kąt (±60°) radaru są rysowane w obrysie pokoju. Osoby widać na planie
 na żywo, a te poza pokojem są przygaszone, bo to zwykle odbicia albo sąsiednie
 pomieszczenie. Plan zapisuje się w module, więc każde urządzenie widzi ten sam.

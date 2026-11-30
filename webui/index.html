@@ -91,6 +91,11 @@ canvas.rc{touch-action:none;user-select:none;-webkit-user-select:none}
 .zchip i{width:9px;height:9px;border-radius:3px}
 .zchip.on{background:var(--oksoft);color:var(--oktxt)}
 .zchip.mem{background:var(--warnsoft);color:var(--warntxt)}
+.cnum{width:24px;height:24px;flex-shrink:0;border-radius:50%;background:var(--track);color:var(--txt);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.cnum.ok{background:var(--oksoft);color:var(--oktxt)}
+.cnum.run{background:var(--accent);color:#fff}
+.crow-t{flex:1;min-width:0;font-weight:500}
+.crow-t small{display:block;font-size:12px;font-weight:400;color:var(--mut)}
 .chk{display:flex;align-items:flex-start;gap:10px;padding:10px 0;cursor:pointer;line-height:1.4}
 .chk input{margin-top:3px;accent-color:var(--accent)}
 .chk small{display:block;color:var(--mut);font-size:12px}
@@ -313,6 +318,16 @@ canvas{display:block;width:100%}
           <button type="button" class="btn" onclick="roomRot(15)" title="Obróć w prawo o 15°">↻ 15°</button>
           <button type="button" class="btn" onclick="roomCenterTop()">Środek górnej ściany</button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4"/><circle cx="12" cy="12" r="2.5"/></svg><div class="ch-t">Kalibracja położenia radaru<small>stań w rogach pokoju – moduł sam ustawi radar na planie</small></div></div>
+        <p class="hint">Najpierw wpisz wymiary pokoju. W pokoju ma być tylko jedna osoba. Stań w rogu, ok. 25 cm od obu ścian, przodem do radaru, naciśnij <b>Tu stoję</b> i postój spokojnie 5 s. Rogów przy ścianie z radarem radar zwykle nie widzi – pomiń je. Wystarczą 2 punkty, z 3 i więcej moduł sprawdzi też odwrócenie lewo/prawo.</p>
+        <div class="zlist" id="c-list" style="margin-top:12px"></div>
+        <div class="frow">
+          <button type="button" class="btn primary" id="c-fit" onclick="calApply()">Ustaw radar z pomiarów</button>
+          <button type="button" class="btn" onclick="calClear()">Wyczyść pomiary</button>
+        </div>
+        <div class="msg" id="c-msg" hidden></div>
       </div>
       <div class="card">
         <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke-dasharray="3 2"/><path d="M13 7h4v2M7 13v4h2"/></svg><div class="ch-t">Strefy<small>do 8 · obecność, drzwi, zakłócenia albo pomijana</small></div></div>
@@ -685,6 +700,7 @@ function onSensors(d){
   rawHist = rawHist.filter(function(p){ return now - p.t < 2000; });
   drawRadar();
   zoneLive();
+  calFeed(r);
   if (!rdrag) drawRoom();
 }
 function setVal(id, v, u){ $(id).innerHTML = esc(v) + '<small>' + u + '</small>'; }
@@ -972,6 +988,99 @@ async function saveFlip(v){
   roomState();
 }
 
+// --- kalibracja położenia radaru: stajesz w rogach pokoju ---
+// Radar podaje Twoją pozycję w swoim układzie, a plan wie, gdzie jest róg.
+// Z 2 i więcej par moduł dopasowuje położenie, kierunek i (od 3 punktów)
+// odwrócenie radaru - metodą najmniejszych kwadratów (obrót + przesunięcie).
+var CAL_IN = 250, CAL_MS = 5000;     // osoba stoi ok. 25 cm od ścian; pomiar 5 s
+var CALP = ['Lewy górny róg', 'Prawy górny róg', 'Prawy dolny róg', 'Lewy dolny róg', 'Środek pokoju'];
+var cal = { pts:[null, null, null, null, null], cap:null, on:false };
+function calTarget(k){
+  if (k === 4) return [room.w / 2, room.l / 2];
+  return [k === 1 || k === 2 ? room.w - CAL_IN : CAL_IN, k >= 2 ? room.l - CAL_IN : CAL_IN];
+}
+function cmsg(cls, txt){ var m = $('c-msg'); m.hidden = !txt; m.className = 'msg ' + cls; m.textContent = txt; }
+function calList(){
+  var n = cal.pts.filter(Boolean).length;
+  $('c-list').innerHTML = CALP.map(function(name, k){
+    var run = cal.cap && cal.cap.k === k, p = cal.pts[k];
+    var st = run ? 'mierzę… ' + Math.max(0, Math.ceil((CAL_MS - (Date.now() - cal.cap.t0)) / 1000)) + ' s – stój spokojnie' :
+      p ? 'zmierzono · ' + nf(Math.hypot(p[0], p[1]) / 1000, 2) + ' m od radaru' : (k === 4 ? 'opcjonalnie' : 'nie zmierzono');
+    return '<div class="zrow" style="cursor:default"><span class="cnum' + (run ? ' run' : p ? ' ok' : '') + '">' + (k + 1) + '</span>' +
+      '<span class="crow-t">' + name + '<small>' + st + '</small></span>' +
+      '<button type="button" class="mini"' + (cal.cap ? ' disabled' : '') + ' onclick="calStart(' + k + ')">' + (p ? 'Zmierz ponownie' : 'Tu stoję') + '</button></div>';
+  }).join('');
+  $('c-fit').disabled = n < 2 || !!cal.cap;
+}
+function calStart(k){
+  if (cal.cap) return;
+  if (!sens || !sens.radar.online) { cmsg('err', 'Radar nie przesyła danych.'); return; }
+  cal.on = true;
+  cal.cap = { k:k, t0:Date.now(), s:[], multi:0, frames:0 };
+  cmsg('', ''); calList(); drawRoom();
+}
+function median(a){ var b = a.slice().sort(function(x, y){ return x - y; }), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
+// Co ramkę z onSensors: zbiera pozycję jedynej widocznej osoby (układ radaru)
+function calFeed(r){
+  var c = cal.cap; if (!c) return;
+  var vis = r.online ? r.targets.filter(function(t){ return !t.h; }) : [];
+  c.frames++;
+  if (vis.length === 1) c.s.push([vis[0].x, vis[0].y]); else if (vis.length > 1) c.multi++;
+  if (Date.now() - c.t0 < CAL_MS) { calList(); return; }
+  cal.cap = null;
+  if (c.s.length < Math.max(3, c.frames / 2)) {
+    cmsg('err', c.multi > c.frames / 3 ? 'Radar widział więcej niż jedną osobę. Poproś pozostałych o wyjście i zmierz ponownie.' :
+      'Radar nie widział Cię wyraźnie. Stań przodem do radaru, trochę dalej od rogu, i zmierz ponownie. Jeśli to róg przy ścianie z radarem – pomiń go.');
+  } else {
+    cal.pts[c.k] = [median(c.s.map(function(p){ return p[0]; })), median(c.s.map(function(p){ return p[1]; }))];
+    cmsg('ok', CALP[c.k] + ' zmierzony. ' + (cal.pts.filter(Boolean).length >= 2 ? 'Możesz zmierzyć kolejny punkt albo nacisnąć „Ustaw radar z pomiarów”.' : 'Zmierz jeszcze co najmniej jeden punkt.'));
+  }
+  calList(); drawRoom();
+}
+// Dopasowanie: punkt planu = R + obrót(θ)·u, gdzie u = (−X, Y) bez odwrócenia
+// albo (X, Y) z odwróceniem (tak liczy toRoom). Zwraca też średni błąd w mm.
+function calFit(pts, flip0){
+  var pr = [];
+  pts.forEach(function(q, k){ if (q) pr.push([q, calTarget(k)]); });
+  if (pr.length < 2) return null;
+  var best = null;
+  (pr.length >= 3 ? [false, true] : [!!flip0]).forEach(function(flip){
+    var U = pr.map(function(a){ return [flip ? a[0][0] : -a[0][0], a[0][1]]; }), Pp = pr.map(function(a){ return a[1]; });
+    var n = U.length, ux = 0, uy = 0, px = 0, py = 0, i;
+    for (i = 0; i < n; i++) { ux += U[i][0] / n; uy += U[i][1] / n; px += Pp[i][0] / n; py += Pp[i][1] / n; }
+    var sc = 0, ss = 0;
+    for (i = 0; i < n; i++) {
+      var ax = U[i][0] - ux, ay = U[i][1] - uy, bx = Pp[i][0] - px, by = Pp[i][1] - py;
+      sc += ax * bx + ay * by; ss += ax * by - ay * bx;
+    }
+    var th = Math.atan2(ss, sc), c = Math.cos(th), s = Math.sin(th);
+    var Rx = px - (c * ux - s * uy), Ry = py - (s * ux + c * uy), e = 0;
+    for (i = 0; i < n; i++) {
+      var qx = Rx + c * U[i][0] - s * U[i][1], qy = Ry + s * U[i][0] + c * U[i][1];
+      e += Math.pow(qx - Pp[i][0], 2) + Math.pow(qy - Pp[i][1], 2);
+    }
+    var r = { x:Rx, y:Ry, rot:normRot(th * 180 / Math.PI), flip:flip, err:Math.sqrt(e / n), n:n };
+    if (!best || r.err < best.err) best = r;
+  });
+  return best;
+}
+function calApply(){
+  var f = calFit(cal.pts, room.flip);
+  if (!f) { cmsg('err', 'Zmierz co najmniej 2 punkty.'); return; }
+  var out = Math.max(-f.x, f.x - room.w, -f.y, f.y - room.l, 0);
+  room.x = Math.max(0, Math.min(room.w, Math.round(f.x / 10) * 10));
+  room.y = Math.max(0, Math.min(room.l, Math.round(f.y / 10) * 10));
+  room.rot = f.rot;
+  room.flip = f.flip;
+  $('o-flip').checked = $('r-flip').checked = f.flip;
+  roomChanged(); drawRadar();
+  var txt = 'Radar: ' + m2s(room.x) + ' m od lewej, ' + m2s(room.y) + ' m od góry, kierunek ' + room.rot + '°' +
+    (f.n >= 3 ? (f.flip ? ', odwrócony lewo/prawo' : ', bez odwrócenia') : '') + '. Średni błąd ' + Math.round(f.err / 10) + ' cm. Sprawdź na planie i zapisz w module.';
+  if (f.err > 400 || out > 300) cmsg('err', txt + ' Błąd jest duży' + (out > 300 ? ' i radar wypadł poza pokój' : '') + ' – sprawdź wymiary pokoju i zmierz punkty ponownie.');
+  else cmsg('ok', txt);
+}
+function calClear(){ cal = { pts:[null, null, null, null, null], cap:null, on:false }; cmsg('', ''); calList(); drawRoom(); }
+
 // --- strefy i wykrywanie obecności ---
 // Strefy to prostokąty na planie (mm, jak plan pokoju). Obecność liczy moduł
 // (także bez otwartego panelu); panel tylko rysuje i zapisuje ustawienia.
@@ -1242,6 +1351,24 @@ function drawPlan(cv, page, edit){
   // wymiary pod planem i po prawej - górna i lewa ściana to typowe miejsca radaru
   g.fillText(nf(room.w / 1000, 2) + ' m', ox + rw / 2, oy + rl + 20);
   g.save(); g.translate(ox + rw + 16, oy + rl / 2); g.rotate(Math.PI / 2); g.fillText(nf(room.l / 1000, 2) + ' m', 0, 0); g.restore();
+  // kalibracja: gdzie stanąć (kółka z numerami) i gdzie radar Cię widział
+  if (edit && cal.on) {
+    var acc2 = cssVar('--accent');
+    for (var ck = 0; ck < 5; ck++) {
+      var tp = calTarget(ck), T = P(tp[0], tp[1]), run = cal.cap && cal.cap.k === ck, mp = cal.pts[ck];
+      if (mp) {
+        var mq = toRoom(mp[0], mp[1]), M = P(mq[0], mq[1]);
+        g.strokeStyle = acc2; g.lineWidth = 1.5; g.setLineDash([3, 3]);
+        g.beginPath(); g.moveTo(T[0], T[1]); g.lineTo(M[0], M[1]); g.stroke(); g.setLineDash([]);
+        g.fillStyle = acc2; g.beginPath(); g.arc(M[0], M[1], 4, 0, Math.PI * 2); g.fill();
+      }
+      g.strokeStyle = run ? acc2 : mut; g.lineWidth = run ? 3 : 1.5;
+      g.fillStyle = cssVar('--card');
+      g.beginPath(); g.arc(T[0], T[1], run ? 13 : 11, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = run ? acc2 : txt; g.font = F; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(String(ck + 1), T[0], T[1] + 0.5); g.textBaseline = 'alphabetic';
+    }
+  }
   // uchwyty zaznaczonej strefy
   var zs = edit && zones[zsel];
   if (zs) {
@@ -1668,6 +1795,7 @@ async function reboot(){
   $('o-trail').checked = $('r-trail').checked = opt.trail;
   loadRoom();
   loadZones();
+  calList();
   loadLearn();
   var first = location.hash.slice(1);
   go(first || 'pulpit');
