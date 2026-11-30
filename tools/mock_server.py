@@ -27,7 +27,7 @@ STATE = {"mode": "ap" if "--ap" in sys.argv else "sta", "ssid": "" if "--ap" in 
          "pz": {"cfg": {"dist": 6000, "hold": 30, "zoff": 5, "latch": 30, "exit": 400, "mem": True, "room": True},
                 "zones": [{"name": "Kanapa", "t": 1, "x1": 2600, "y1": 1200, "x2": 3800, "y2": 2400},
                           {"name": "Wentylator", "t": 2, "x1": 0, "y1": 3200, "x2": 800, "y2": 4000}]},
-         "pz_last": {}}
+         "pz_last": {}, "learn_t": 0.0, "learn_cells": 0}
 
 NETS = [
     {"ssid": "Dom", "rssi": -48, "auth": 3, "ch": 6},
@@ -78,6 +78,24 @@ def presence(targets):
         zl.append([int(z["t"] == 1 and now - last.get(k, 0) < cfg["zoff"]), 0, zn[k]])
     return {"occ": now - last.get("room", 0) < cfg["hold"], "latch": False, "n": n, "held": 0,
             "z": zl, "ts": ts, "tz": tz}
+
+
+def learn_status():
+    # Udawana nauka: 4 s na wyjscie, 6 s nauki (w module 20 s i 60 s)
+    t, bits = STATE["learn_t"], bytearray(144)
+    if STATE["learn_cells"]:
+        for c in (9 * 48 + 27, 9 * 48 + 28, 9 * 48 + 29, 10 * 48 + 27, 10 * 48 + 28, 10 * 48 + 29):
+            bits[c // 8] |= 1 << (c % 8)
+    base = {"cells": STATE["learn_cells"], "hits": 0, "nx": 48, "ny": 24, "cell": 250, "bits": bits.hex()}
+    if not t:
+        return dict(base, state="done" if STATE["learn_cells"] else "idle", left=0)
+    el = time.time() - t
+    if el < 4:
+        return dict(base, state="wait", left=int(64 - el))
+    if el < 10:
+        return dict(base, state="run", left=int(10 - el))
+    STATE["learn_t"], STATE["learn_cells"] = 0.0, 6
+    return learn_status()
 
 
 def sensors():
@@ -169,6 +187,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, STATE["room"])
         if p == "/api/zones":
             return self.send(200, STATE["pz"])
+        if p == "/api/learn":
+            return self.send(200, learn_status())
         self.send(404, {"ok": False, "error": "Nie ma takiej strony"})
 
     def do_POST(self):
@@ -205,6 +225,17 @@ class H(BaseHTTPRequestHandler):
             STATE["pz"] = {"cfg": c, "zones": [dict(z, name=z.get("name", "")[:23]) for z in zs]}
             STATE["pz_last"] = {}
             return self.send(200, STATE["pz"])
+        if p == "/api/learn":
+            a = body.get("action")
+            if a == "start":
+                STATE["learn_t"] = time.time()
+            elif a == "cancel":
+                STATE["learn_t"] = 0.0
+            elif a == "clear":
+                STATE["learn_t"], STATE["learn_cells"] = 0.0, 0
+            else:
+                return self.send(400, {"ok": False, "error": "Nieznane polecenie"})
+            return self.send(200, learn_status())
         if p == "/api/radar":
             if body.get("action") not in ("restart", "factory"):
                 return self.send(400, {"ok": False, "error": "Nieznane polecenie"})

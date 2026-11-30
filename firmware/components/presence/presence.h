@@ -18,3 +18,12 @@ const char *presence_save(const pz_cfg_t *cfg, const pz_zone_t *zones, int n);
 pz_cfg_t presence_get_cfg(void);
 // Cele po filtrach (wygladzone, przytrzymane, z powodem pominiecia)
 void presence_targets(pz_target_t out[PZ_TARGETS]);
+
+// Nauka pustego pokoju: 20 s na wyjscie, potem 60 s nauki. Miejsca, w ktorych
+// radar widzial "kogos" w pustym pokoju, staja sie zakloceniami.
+#define PRESENCE_LEARN_START  1
+#define PRESENCE_LEARN_CANCEL 2
+#define PRESENCE_LEARN_CLEAR  3
+void presence_learn(int action);
+// {"state":"idle|wait|run|done|fail","left":s,"cells":n,"hits":n,"nx":48,"ny":24,"cell":250,"bits":"hex"}
+int  presence_learn_json(char *buf, int cap);

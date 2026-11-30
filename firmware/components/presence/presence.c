@@ -16,8 +16,11 @@ static const char *TAG = "PRES";
 // Osobne bloby, nowe pola tylko na koncu (jak w room.c)
 #define CFG_KEY   "pzcfg"
 #define ZONES_KEY "zones"
+#define NOISE_KEY "noise"
 #define BLOB_VER  1
 #define PERIOD_MS 100
+#define LEARN_WAIT_MS  20000   // czas na wyjscie z pokoju
+#define LEARN_RUN_MS   60000   // nauka pustego pokoju
 
 typedef struct {
     uint8_t  ver, memory, room_only, rsv;
@@ -29,8 +32,21 @@ typedef struct {
     pz_zone_t z[PZ_MAX_ZONES];
 } zones_blob_t;
 
+typedef struct {
+    uint8_t  ver, rsv;
+    uint16_t cells;
+    uint8_t  bits[PZ_NOISE_BYTES];
+} noise_blob_t;
+
+typedef enum { L_IDLE = 0, L_WAIT, L_RUN, L_DONE, L_FAIL } learn_state_t;
+
 static pz_state_t        s_st;
 static SemaphoreHandle_t s_mx;
+static pz_learn_t        s_learn;          // ~1,2 KB, tylko podczas nauki potrzebne
+static learn_state_t     s_lstate = L_IDLE;
+static uint32_t          s_lstart = 0;     // ms - poczatek biezacego etapu
+static uint16_t          s_lcells = 0;     // zaznaczonych komorek (wynik nauki)
+static uint32_t          s_lhits = 0;      // ile odczytow radaru w trakcie nauki
 
 static void lock(void)   { xSemaphoreTake(s_mx, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_mx); }
@@ -58,7 +74,59 @@ static void load(void) {
         }
         ESP_LOGI(TAG, "Strefy: %d", zb.n);
     }
+    static noise_blob_t nb;
+    sz = sizeof(nb);
+    if (nvs_get_blob(h, NOISE_KEY, &nb, &sz) == ESP_OK && sz == sizeof(nb) && nb.ver == BLOB_VER) {
+        memcpy(s_st.noise, nb.bits, sizeof(s_st.noise));
+        s_st.noise_on = nb.cells > 0;
+        s_lcells = nb.cells;
+        s_lstate = L_DONE;
+        ESP_LOGI(TAG, "Zaklocenia z nauki: %u komorek", nb.cells);
+    }
     nvs_close(h);
+}
+
+static bool save_noise(uint16_t cells, const uint8_t *bits) {
+    static noise_blob_t nb;
+    memset(&nb, 0, sizeof(nb));
+    nb.ver = BLOB_VER;
+    nb.cells = cells;
+    if (bits) memcpy(nb.bits, bits, sizeof(nb.bits));
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = (cells ? nvs_set_blob(h, NOISE_KEY, &nb, sizeof(nb)) : nvs_erase_key(h, NOISE_KEY)) == ESP_OK;
+    ok = nvs_commit(h) == ESP_OK && ok;
+    nvs_close(h);
+    return ok;
+}
+
+// Nauka pustego pokoju - wolana co ramke z zadania (pod blokada)
+static void learn_step(const pz_raw_t raw[PZ_TARGETS], bool online, uint32_t now) {
+    if (s_lstate == L_WAIT && now - s_lstart >= LEARN_WAIT_MS) {
+        pz_learn_reset(&s_learn);
+        s_lhits = 0;
+        s_lstate = L_RUN;
+        s_lstart = now;
+        ESP_LOGI(TAG, "Nauka pustego pokoju - start");
+    } else if (s_lstate == L_RUN) {
+        if (online) {
+            pz_learn_feed(&s_learn, raw);
+            for (int i = 0; i < PZ_TARGETS; i++) if (raw[i].valid) s_lhits++;
+        }
+        if (now - s_lstart >= LEARN_RUN_MS) {
+            static uint8_t bits[PZ_NOISE_BYTES];
+            int n = s_learn.frames ? pz_learn_finish(&s_learn, bits) : 0;
+            if (!s_learn.frames) {
+                s_lstate = L_FAIL;      // radar milczal
+                return;
+            }
+            memcpy(s_st.noise, bits, sizeof(bits));
+            s_st.noise_on = n > 0;
+            s_lcells = (uint16_t)n;
+            s_lstate = save_noise((uint16_t)n, bits) || !n ? L_DONE : L_FAIL;
+            ESP_LOGI(TAG, "Nauka zakonczona: %d komorek z odbiciami (%u ramek)", n, s_learn.frames);
+        }
+    }
 }
 
 static void sync_room(void) {
@@ -81,6 +149,7 @@ static void task(void *arg) {
         lock();
         sync_room();       // plan moze sie zmienic w panelu
         bool was = s_st.room_tr.occ;
+        learn_step(raw, d.online, now);
         pz_update(&s_st, raw, d.online, now);
         bool is = s_st.room_tr.occ;
         unlock();
@@ -94,6 +163,40 @@ void presence_init(void) {
     load();
     sync_room();
     xTaskCreate(task, "presence", 3072, NULL, 5, NULL);
+}
+
+void presence_learn(int action) {
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    lock();
+    if (action == PRESENCE_LEARN_START) {
+        s_lstate = L_WAIT;
+        s_lstart = now;
+    } else if (action == PRESENCE_LEARN_CANCEL) {
+        if (s_lstate == L_WAIT || s_lstate == L_RUN) s_lstate = s_st.noise_on ? L_DONE : L_IDLE;
+    } else if (action == PRESENCE_LEARN_CLEAR) {
+        memset(s_st.noise, 0, sizeof(s_st.noise));
+        s_st.noise_on = false;
+        s_lcells = 0;
+        s_lstate = L_IDLE;
+        save_noise(0, NULL);
+    }
+    unlock();
+}
+
+int presence_learn_json(char *buf, int cap) {
+    static const char *names[] = { "idle", "wait", "run", "done", "fail" };
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    lock();
+    uint32_t left = 0;
+    if (s_lstate == L_WAIT) left = (LEARN_WAIT_MS - (now - s_lstart) + 999) / 1000 + LEARN_RUN_MS / 1000;
+    if (s_lstate == L_RUN) left = (LEARN_RUN_MS - (now - s_lstart) + 999) / 1000;
+    int n = snprintf(buf, cap,
+        "{\"state\":\"%s\",\"left\":%lu,\"cells\":%u,\"hits\":%lu,\"nx\":%d,\"ny\":%d,\"cell\":%d,\"bits\":\"",
+        names[s_lstate], (unsigned long)left, s_lcells, (unsigned long)s_lhits, PZ_NX, PZ_NY, PZ_CELL_MM);
+    for (int i = 0; i < PZ_NOISE_BYTES && n + 3 < cap; i++) n += snprintf(buf + n, cap - n, "%02x", s_st.noise[i]);
+    if (n < cap) n += snprintf(buf + n, cap - n, "\"}");
+    unlock();
+    return n < cap ? n : cap - 1;
 }
 
 void presence_targets(pz_target_t out[PZ_TARGETS]) {

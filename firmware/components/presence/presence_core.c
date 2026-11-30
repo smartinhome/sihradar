@@ -21,6 +21,11 @@
 #define HOLD_MS         300u       // tyle przytrzymujemy cel zgubiony przez radar
 #define CONFIRM_MS      400u       // tyle nowy cel musi byc widoczny bez przerwy
 #define ZONE_HYST_MM    150.0f     // wyjscie ze strefy dopiero tyle za krawedzia
+#define STUCK_MS        180000u    // tyle identycznych wspolrzednych = duch
+#define DOOR_OFF_MS     3000u      // pokoj gasnie tyle po wyjsciu drzwiami
+#define BACK_MM         1000.0f    // powrot tam, gdzie zniknal = ta sama osoba
+#define LEARN_MIN_HITS  3          // nauka: komorka z odbiciem, gdy widziana co najmniej
+#define LEARN_PERMILLE  10         // ...tyle razy i w 1% ramek
 
 void pz_cfg_default(pz_cfg_t *c) {
     c->max_dist_mm = 6000;
@@ -65,6 +70,7 @@ static void filt_start(pz_filt_t *f, const pz_raw_t *r, uint32_t now) {
     f->speed = r->speed;
     f->res = r->res;
     f->first_ms = f->seen_ms = now;
+    f->lx = r->x; f->ly = r->y; f->same_ms = now;
     f->bx[0] = r->x; f->by[0] = r->y; f->bn = 1; f->bi = 1;
     f->hx[0] = r->x; f->hy[0] = r->y; f->hn = 1; f->hi = 1;
     f->moving = true;               // dopiero co sie pojawil
@@ -72,6 +78,11 @@ static void filt_start(pz_filt_t *f, const pz_raw_t *r, uint32_t now) {
 
 // Kolejny pomiar sledzonej osoby
 static void filt_feed(pz_filt_t *f, const pz_raw_t *r, uint32_t now) {
+    // Radar podaje mm - zywa osoba nigdy nie daje identycznych wspolrzednych
+    // przez dluzszy czas. Zawieszony cel to duch z odbicia.
+    if (r->x != f->lx || r->y != f->ly) f->same_ms = now;
+    f->lx = r->x;
+    f->ly = r->y;
     f->bx[f->bi] = r->x;
     f->by[f->bi] = r->y;
     f->bi = (f->bi + 1) % PZ_MED_N;
@@ -165,14 +176,68 @@ static void track_targets(pz_state_t *s, const pz_raw_t raw[PZ_TARGETS], uint32_
     }
 }
 
+int pz_cell(float rx, float ry) {
+    int cx = (int)floorf((rx + PZ_NX * PZ_CELL_MM / 2) / PZ_CELL_MM);
+    int cy = (int)floorf(ry / PZ_CELL_MM);
+    if (cx < 0 || cx >= PZ_NX || cy < 0 || cy >= PZ_NY) return -1;
+    return cy * PZ_NX + cx;
+}
+
+bool pz_noise_at(const pz_state_t *s, float rx, float ry) {
+    if (!s->noise_on) return false;
+    int c = pz_cell(rx, ry);
+    return c >= 0 && (s->noise[c / 8] & (1u << (c % 8)));
+}
+
+void pz_learn_reset(pz_learn_t *L) { memset(L, 0, sizeof(*L)); }
+
+void pz_learn_feed(pz_learn_t *L, const pz_raw_t raw[PZ_TARGETS]) {
+    if (L->frames < 0xFFFF) L->frames++;
+    for (int i = 0; i < PZ_TARGETS; i++) {
+        if (!raw[i].valid) continue;
+        int c = pz_cell(raw[i].x, raw[i].y);
+        if (c >= 0 && L->cnt[c] < 255) L->cnt[c]++;
+    }
+}
+
+int pz_learn_finish(const pz_learn_t *L, uint8_t out[PZ_NOISE_BYTES]) {
+    int need = L->frames * LEARN_PERMILLE / 1000;
+    if (need < LEARN_MIN_HITS) need = LEARN_MIN_HITS;
+    memset(out, 0, PZ_NOISE_BYTES);
+    int n = 0;
+    for (int y = 0; y < PZ_NY; y++)
+        for (int x = 0; x < PZ_NX; x++) {
+            if (L->cnt[y * PZ_NX + x] < need) continue;
+            // komorka z odbiciem + sasiednie (pozycja ducha tez drga)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || xx >= PZ_NX || yy < 0 || yy >= PZ_NY) continue;
+                    int c = yy * PZ_NX + xx;
+                    if (!(out[c / 8] & (1u << (c % 8)))) { out[c / 8] |= 1u << (c % 8); n++; }
+                }
+        }
+    return n;
+}
+
+static bool zone_hit(const pz_state_t *s, uint8_t zm, uint8_t type) {
+    for (int z = 0; z < PZ_MAX_ZONES; z++)
+        if (s->zones[z].type == type && (zm & (1u << z))) return true;
+    return false;
+}
+
+// Strefa powiekszona o margines (drzwi: wyjscie tuz obok tez sie liczy)
+static bool in_zone_m(const pz_zone_t *z, float x, float y, float m) {
+    float x1 = (z->x1 < z->x2 ? z->x1 : z->x2) - m, x2 = (z->x1 < z->x2 ? z->x2 : z->x1) + m;
+    float y1 = (z->y1 < z->y2 ? z->y1 : z->y2) - m, y2 = (z->y1 < z->y2 ? z->y2 : z->y1) + m;
+    return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+}
+
 // Strefa z histereza: wejscie na krawedzi, wyjscie dopiero ZONE_HYST_MM dalej
 static bool in_zone_h(const pz_zone_t *z, float x, float y, bool was) {
     if (!was) return pz_in_zone(z, x, y);
     if (z->type == PZ_ZONE_OFF) return false;
-    float m = ZONE_HYST_MM;
-    float x1 = (z->x1 < z->x2 ? z->x1 : z->x2) - m, x2 = (z->x1 < z->x2 ? z->x2 : z->x1) + m;
-    float y1 = (z->y1 < z->y2 ? z->y1 : z->y2) - m, y2 = (z->y1 < z->y2 ? z->y2 : z->y1) + m;
-    return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    return in_zone_m(z, x, y, ZONE_HYST_MM);
 }
 
 void pz_to_room(const pz_room_t *r, float tx, float ty, float *x, float *y) {
@@ -196,11 +261,20 @@ static bool in_room(const pz_room_t *r, float x, float y) {
     return x >= -ROOM_TOL_MM && x <= r->w + ROOM_TOL_MM && y >= -ROOM_TOL_MM && y <= r->l + ROOM_TOL_MM;
 }
 
-// Czy z tego miejsca mozna "zniknac", wychodzac: sciana (drzwi), granica
-// zasiegu albo bok pola widzenia radaru.
-static bool near_exit(const pz_state_t *s, const pz_occ_t *o) {
+// Czy z tego miejsca mozna "zniknac", wychodzac. 0 = nie, 1 = tak, 2 = drzwiami.
+// Gdy sa zaznaczone drzwi - tylko drzwi i granica zasiegu (pod sciana bez
+// drzwi ktos moze po prostu usiasc). Bez drzwi: kazda sciana, granica
+// zasiegu i bok pola widzenia radaru.
+static int near_exit(const pz_state_t *s, const pz_occ_t *o) {
     float m = s->cfg.exit_mm;
-    if (o->dist >= s->cfg.max_dist_mm - m) return true;
+    bool doors = false;
+    for (int z = 0; z < PZ_MAX_ZONES; z++) {
+        if (s->zones[z].type != PZ_ZONE_DOOR) continue;
+        doors = true;
+        if (in_zone_m(&s->zones[z], o->x, o->y, m)) return 2;
+    }
+    if (o->dist >= s->cfg.max_dist_mm - m) return 1;
+    if (doors) return 0;
     if (s->room.set && (o->x <= m || s->room.w - o->x <= m || o->y <= m || s->room.l - o->y <= m))
         return true;
     // odleglosc od krawedzi stozka +-60 st.
@@ -210,7 +284,7 @@ static bool near_exit(const pz_state_t *s, const pz_occ_t *o) {
     float side = fabsf(dx * -cosf(t) + dy * -sinf(t));
     float ang = atan2f(side, fwd);
     float edge = o->dist * sinf(FOV_DEG * DEG - ang);
-    return ang >= FOV_DEG * DEG || edge <= m;
+    return (ang >= FOV_DEG * DEG || edge <= m) ? 1 : 0;
 }
 
 static void occ_update(pz_occ_t *o, const pz_target_t *t, uint32_t now) {
@@ -260,6 +334,7 @@ static void track(pz_state_t *s, pz_track_t *tr, uint8_t inside, uint32_t off_ms
         }
         tr->occ = true;
         tr->latch = false;
+        tr->door_exit = false;
         tr->last_ms = now;
         tr->n = 0;
         for (int i = 0; i < PZ_TARGETS; i++) if (inside & (1u << i)) tr->n++;
@@ -275,12 +350,17 @@ static void track(pz_state_t *s, pz_track_t *tr, uint8_t inside, uint32_t off_ms
         bool gone = false;
         for (int j = 0; j < PZ_TARGETS && !gone; j++)
             if (s->t[j].valid && same_person(o, &s->t[j], now)) gone = true;
-        if (!gone && o->moving && near_exit(s, o)) gone = true;
+        if (!gone && o->moving) {
+            int e = near_exit(s, o);
+            if (e) gone = true;
+            if (e == 2) tr->door_exit = true;
+        }
         if (gone) o->used = false;
         else held++;
     }
     tr->held = held;
     uint32_t since = now - tr->last_ms;
+    if (tr->door_exit && off_ms > DOOR_OFF_MS) off_ms = DOOR_OFF_MS;
     if (!held || !s->cfg.memory) {
         tr->latch = false;
         if (since >= off_ms) {
@@ -324,6 +404,9 @@ void pz_update(pz_state_t *s, const pz_raw_t raw[PZ_TARGETS], bool online, uint3
         for (int z = 0; z < PZ_MAX_ZONES; z++)
             if (in_zone_h(&s->zones[z], t->x, t->y, f->zmask & (1u << z))) zm |= 1u << z;
         f->zmask = zm;
+        // wejscie drzwiami liczy sie od razu (swiatlo ma sie zapalic juz w progu)
+        if (!f->confirmed && zone_hit(s, zm, PZ_ZONE_DOOR)) f->confirmed = true;
+        if (!held[i] && now - f->same_ms >= STUCK_MS) { t->state = PZ_T_STUCK; continue; }
         if (t->dist > s->cfg.max_dist_mm) { t->state = PZ_T_FAR; continue; }
         if (s->cfg.room_only && s->room.set && !in_room(&s->room, t->x, t->y)) {
             t->state = PZ_T_OUTSIDE;
@@ -336,6 +419,17 @@ void pz_update(pz_state_t *s, const pz_raw_t raw[PZ_TARGETS], bool online, uint3
                 break;
             }
         if (t->state != PZ_T_OK) continue;
+        // Zaklocenia: liczy sie tylko osoba, ktora przyszla z czystego miejsca
+        // albo pojawila sie tam, gdzie zniknela zapamietana osoba
+        bool noisy = zone_hit(s, zm, PZ_ZONE_NOISE) || pz_noise_at(s, f->x, f->y);
+        if (!f->clean) {
+            if (!noisy && f->confirmed) f->clean = true;
+            for (int k = 0; k < PZ_TARGETS && noisy && !f->clean; k++) {
+                const pz_occ_t *o = &s->room_tr.o[k];
+                if (o->used && (k == i || !s->f[k].on) && hypotf(o->x - t->x, o->y - t->y) <= BACK_MM) f->clean = true;
+            }
+        }
+        if (noisy && !f->clean) { t->state = PZ_T_NOISE; continue; }
         if (!f->confirmed) { t->state = PZ_T_PENDING; continue; }
         in_room_mask |= 1u << i;
         for (int z = 0; z < PZ_MAX_ZONES; z++)
@@ -370,7 +464,7 @@ const char *pz_check_cfg(const pz_cfg_t *c) {
 
 const char *pz_check_zone(const pz_zone_t *z, const pz_room_t *r) {
     (void)r;   // strefa moze wystawac za pokoj (np. po zmniejszeniu planu)
-    if (z->type != PZ_ZONE_DETECT && z->type != PZ_ZONE_IGNORE) return "Nieznany rodzaj strefy.";
+    if (z->type < PZ_ZONE_DETECT || z->type > PZ_ZONE_DOOR) return "Nieznany rodzaj strefy.";
     if (z->x1 < 0 || z->y1 < 0 || z->x2 < 0 || z->y2 < 0 ||
         z->x1 > 20000 || z->y1 > 20000 || z->x2 > 20000 || z->y2 > 20000)
         return "Strefa poza planem.";

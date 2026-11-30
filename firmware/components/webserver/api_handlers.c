@@ -333,6 +333,32 @@ static esp_err_t h_zones_set(httpd_req_t *req) {
     return h_zones_get(req);
 }
 
+static esp_err_t h_learn_get(httpd_req_t *req) {
+    char *buf = malloc(512);
+    if (!buf) return send_err(req, "500 Internal Server Error", "Brak pamięci");
+    presence_learn_json(buf, 512);
+    esp_err_t r = send_json(req, buf);
+    free(buf);
+    return r;
+}
+
+// {"action":"start"|"cancel"|"clear"} - nauka pustego pokoju
+static esp_err_t h_learn_set(httpd_req_t *req) {
+    cJSON *j = read_json(req);
+    if (!j) return send_err(req, "400 Bad Request", "Nieprawidłowe dane");
+    const cJSON *a = cJSON_GetObjectItem(j, "action");
+    int act = 0;
+    if (cJSON_IsString(a)) {
+        if (strcmp(a->valuestring, "start") == 0) act = PRESENCE_LEARN_START;
+        if (strcmp(a->valuestring, "cancel") == 0) act = PRESENCE_LEARN_CANCEL;
+        if (strcmp(a->valuestring, "clear") == 0) act = PRESENCE_LEARN_CLEAR;
+    }
+    cJSON_Delete(j);
+    if (!act) return send_err(req, "400 Bad Request", "Nieznane polecenie");
+    presence_learn(act);
+    return h_learn_get(req);
+}
+
 // {"action":"restart"|"factory"} - serwis radaru
 static esp_err_t h_radar(httpd_req_t *req) {
     cJSON *j = read_json(req);
@@ -603,6 +629,8 @@ void api_register_handlers(httpd_handle_t server) {
         { .uri = "/api/zones",        .method = HTTP_GET,  .handler = h_zones_get },
         { .uri = "/api/zones",        .method = HTTP_POST, .handler = h_zones_set },
         { .uri = "/api/radar",        .method = HTTP_POST, .handler = h_radar },
+        { .uri = "/api/learn",        .method = HTTP_GET,  .handler = h_learn_get },
+        { .uri = "/api/learn",        .method = HTTP_POST, .handler = h_learn_set },
         { .uri = "/api/ota/github",   .method = HTTP_POST, .handler = h_ota_github },
         { .uri = "/api/ota/url",      .method = HTTP_POST, .handler = h_ota_url },
         { .uri = "/api/ota/upload",   .method = HTTP_POST, .handler = h_ota_upload },

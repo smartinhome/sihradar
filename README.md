@@ -88,7 +88,24 @@ Strefy (do 8) rysuje się w zakładce **Pomieszczenie**:
 
 Rodzaje stref:
 - **obecność** – moduł podaje, czy ktoś w niej jest i ile osób,
+- **drzwi** – zniknięcie w drzwiach to wyjście (pokój gaśnie po 3 s). Gdy drzwi są
+  zaznaczone, zniknięcie gdzie indziej (np. pod ścianą) oznacza osobę, która siedzi bez
+  ruchu. Wejście drzwiami liczy się od razu, bez potwierdzania,
+- **zakłócenia** – np. monitory, metal, wentylator. Nowy „ktoś”, kto pojawi się w tej
+  strefie, nie liczy się. Liczy się osoba, która przyszła tam z czystego miejsca, albo
+  pojawia się znowu tam, gdzie przed chwilą zniknęła (siedzi przy biurku),
 - **pomijaj** – cele w tej strefie nie istnieją (wentylator, firanka, odbicie w oknie).
+
+**Nauka pustego pokoju** (karta w zakładce Pomieszczenie, pomysł z Meross MS600 i Aqara
+FP2). Naciskasz przycisk i wychodzisz z pokoju (20 s). Przez minutę moduł zapisuje na
+siatce co 25 cm, gdzie radar „widzi kogoś” w pustym pokoju. Pola, w których zdarzyło się
+to w co najmniej 1% ramek, razem z sąsiednimi, działają potem jak strefa zakłóceń
+i są na planie zaznaczone na pomarańczowo. Siatka jest w układzie radaru, więc po
+przestawieniu radaru trzeba naukę powtórzyć.
+
+**Zawieszone cele.** LD2450 potrafi „zamrozić” ducha – podaje te same współrzędne co do
+milimetra. Żywa osoba zawsze choć trochę drga, więc cel bez zmiany przez 3 minuty jest
+pomijany (w tabeli: „zawieszony”), aż radar poda go w innym miejscu.
 
 Moduł pomija też cele dalsze niż ustawiona odległość i (gdy plan jest zapisany) cele
 poza obrysem pokoju. W tabeli celów kolumna **Gdzie** mówi, w której strefie jest
@@ -176,7 +193,8 @@ Otwórz http://localhost:8718. Opcja `--ap` udaje pierwsze uruchomienie. Hasło
 `tools/test_host.c` sprawdza parser ramek LD2450 (przykład z dokumentacji radaru,
 urwane ramki, odczyt wersji), obliczenia BME688 oraz logikę obecności: przeliczanie na
 plan, strefy pomijane, pamięć osoby nieruchomej, rozpoznawanie wyjścia oraz filtry
-(wygładzanie, przytrzymanie zgubionego celu, odsiew duchów, histereza stref). Uruchamia się je w GitHub Actions
+(wygładzanie, przytrzymanie zgubionego celu, odsiew duchów, histereza stref),
+stałe numery osób, strefy zakłóceń i drzwi, naukę pustego pokoju i zawieszone cele. Uruchamia się je w GitHub Actions
 przed kompilacją firmware.
 
 ## API
@@ -193,8 +211,10 @@ przed kompilacją firmware.
 | GET | `/api/room` | plan pokoju i położenie radaru (mm, stopnie) |
 | POST | `/api/room` | `{"w":4200,"l":3600,"x":2100,"y":0,"rot":0,"flip":false}` |
 | GET | `/api/zones` | ustawienia obecności i strefy |
-| POST | `/api/zones` | `{"cfg":{"dist":6000,"hold":30,"zoff":5,"latch":30,"exit":400,"mem":true,"room":true},"zones":[{"name":"Kanapa","t":1,"x1":2600,"y1":1200,"x2":3800,"y2":2400}]}` (`t`: 1 obecność, 2 pomijaj; mm na planie) |
+| POST | `/api/zones` | `{"cfg":{"dist":6000,"hold":30,"zoff":5,"latch":30,"exit":400,"mem":true,"room":true},"zones":[{"name":"Kanapa","t":1,"x1":2600,"y1":1200,"x2":3800,"y2":2400}]}` (`t`: 1 obecność, 2 pomijaj, 3 zakłócenia, 4 drzwi; mm na planie) |
 | POST | `/api/radar` | `{"action":"restart"}` albo `{"action":"factory"}` |
+| GET | `/api/learn` | nauka pustego pokoju: stan, pozostały czas, siatka pól z odbiciami |
+| POST | `/api/learn` | `{"action":"start"}`, `{"action":"cancel"}` albo `{"action":"clear"}` |
 | POST | `/api/ota/github` | aktualizacja z GitHuba (`?channel=beta&tag=…`, bez parametrów = oficjalna) |
 | POST | `/api/ota/url` | `{"url":"https://…/sih-radar.bin"}` |
 | POST | `/api/ota/upload` | plik `sih-radar.bin` w treści zapytania |

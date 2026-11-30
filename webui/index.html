@@ -11,6 +11,7 @@
 @media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f4f4f5;--card:#fff;--tile:#f4f4f5;--track:#e4e4e7;--bd:#e4e4e7;--txt:#18181b;--mut:#71717a;--chip:#f4f4f5;--chiptxt:#3f3f46;--accent:#2563eb;--oktxt:#15803d;--oksoft:rgba(23,201,100,.14);--err:#e5252a;--errtxt:#c81e1e;--errsoft:rgba(229,37,42,.1);--warntxt:#a16207;--warnsoft:rgba(234,179,8,.16);--logo-body:#18181b;--grid:rgba(0,0,0,.09);--sector:rgba(37,99,235,.06);--sh:0 20px 50px rgba(0,0,0,.15)}}
 :root[data-theme=light]{--bg:#f4f4f5;--card:#fff;--tile:#f4f4f5;--track:#e4e4e7;--bd:#e4e4e7;--txt:#18181b;--mut:#71717a;--chip:#f4f4f5;--chiptxt:#3f3f46;--accent:#2563eb;--oktxt:#15803d;--oksoft:rgba(23,201,100,.14);--err:#e5252a;--errtxt:#c81e1e;--errsoft:rgba(229,37,42,.1);--warntxt:#a16207;--warnsoft:rgba(234,179,8,.16);--logo-body:#18181b;--grid:rgba(0,0,0,.09);--sector:rgba(37,99,235,.06);--sh:0 20px 50px rgba(0,0,0,.15)}
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html,body{background:var(--bg)}
 body{color:var(--txt);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;font-size:14px;min-height:100vh;-webkit-text-size-adjust:100%}
 button,input{font:inherit;color:inherit}
@@ -303,12 +304,15 @@ canvas{display:block;width:100%}
         </div>
       </div>
       <div class="card">
-        <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke-dasharray="3 2"/><path d="M13 7h4v2M7 13v4h2"/></svg><div class="ch-t">Strefy<small>do 8 · obecność albo pomijana (wentylator, firanka, odbicie)</small></div></div>
+        <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke-dasharray="3 2"/><path d="M13 7h4v2M7 13v4h2"/></svg><div class="ch-t">Strefy<small>do 8 · obecność, drzwi, zakłócenia albo pomijana</small></div></div>
         <div class="zlist" id="z-list"></div>
         <div class="frow">
           <button type="button" class="btn" id="z-add1" onclick="zAdd(1)">+ Strefa obecności</button>
-          <button type="button" class="btn" id="z-add2" onclick="zAdd(2)">+ Strefa pomijana</button>
+          <button type="button" class="btn" id="z-add4" onclick="zAdd(4)">+ Drzwi</button>
+          <button type="button" class="btn" id="z-add3" onclick="zAdd(3)">+ Zakłócenia</button>
+          <button type="button" class="btn" id="z-add2" onclick="zAdd(2)">+ Pomijana</button>
         </div>
+        <p class="hint" style="margin-top:12px"><b>Drzwi</b> – zniknięcie tutaj to wyjście (pokój gaśnie po 3 s), zniknięcie gdzie indziej to osoba, która siedzi bez ruchu. <b>Zakłócenia</b> – np. monitory i metal: nowy „ktoś”, który się tam pojawi, nie liczy się, ale osoba, która tam przyszła i usiadła – tak. <b>Pomijana</b> – wszystko w niej jest ignorowane.</p>
         <div class="zedit" id="z-edit" hidden>
           <div class="zedit-h" id="z-edit-t">Strefa</div>
           <div class="fgrid">
@@ -324,6 +328,17 @@ canvas{display:block;width:100%}
           </div>
         </div>
         <div class="msg" id="z-msg" hidden></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/><circle cx="19" cy="5" r="2"/></svg><div class="ch-t">Nauka pustego pokoju<small>znajduje miejsca, w których radar widzi „duchy”</small></div><span class="ota-chip" id="l-chip">--</span></div>
+        <p class="hint">Naciśnij przycisk i wyjdź z pokoju (masz 20 s). Przez minutę moduł zapamiętuje, gdzie radar „widzi kogoś” w pustym pokoju – zwykle przy monitorach, metalu, wentylatorze albo oknie. Te miejsca działają potem jak strefa zakłóceń i są zaznaczone na planie na pomarańczowo. Po przestawieniu radaru naucz pokój od nowa.</p>
+        <div class="pbar" id="l-pbar" hidden><i id="l-bar"></i></div>
+        <div class="msg" id="l-msg" hidden></div>
+        <div class="frow">
+          <button type="button" class="btn primary" id="l-start" onclick="learnCmd('start')">Naucz pusty pokój</button>
+          <button type="button" class="btn" id="l-cancel" onclick="learnCmd('cancel')" hidden>Przerwij</button>
+          <button type="button" class="btn danger" id="l-clear" onclick="learnCmd('clear')">Wyczyść naukę</button>
+        </div>
       </div>
       <div class="card">
         <div class="card-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a7 7 0 0 1 14 0v1"/><path d="M19 3v4M21 5h-4"/></svg><div class="ch-t">Wykrywanie obecności<small>liczone w module, także bez otwartego panelu</small></div></div>
@@ -889,7 +904,8 @@ async function saveFlip(v){
 // Strefy to prostokąty na planie (mm, jak plan pokoju). Obecność liczy moduł
 // (także bez otwartego panelu); panel tylko rysuje i zapisuje ustawienia.
 var ZCOL = ['#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6', '#eab308', '#6366f1'];
-var TST = ['', '', 'za daleko', 'poza pokojem', 'strefa pomijana', 'sprawdzanie'];
+var TST = ['', '', 'za daleko', 'poza pokojem', 'strefa pomijana', 'sprawdzanie', 'zakłócenia', 'zawieszony'];
+var ZT = { 1:['Strefa ', 'obecność'], 2:['Pomijana ', 'pomijaj'], 3:['Zakłócenia ', 'zakłócenia'], 4:['Drzwi ', 'drzwi'] };
 var zones = [], zSaved = [], zcfg = { dist:6000, hold:30, zoff:5, latch:30, exit:400, mem:true, room:true };
 var zonesSaved = '', zsel = -1, zCap = null;
 var CFGF = [['c-dist', 'dist', 1000, 0.5, 7.5], ['c-hold', 'hold', 1, 0, 3600], ['c-zoff', 'zoff', 1, 0, 3600], ['c-latch', 'latch', 1, 1, 240], ['c-exit', 'exit', 1000, 0.1, 1.5]];
@@ -901,8 +917,8 @@ function znorm(z){
   if (z.y1 > z.y2) { a = z.y1; z.y1 = z.y2; z.y2 = a; }
   return { name:z.name || '', t:z.t, x1:z.x1, y1:z.y1, x2:z.x2, y2:z.y2 };
 }
-function zname(z, i){ return z.name || (z.t === 2 ? 'Pomijana ' : 'Strefa ') + (i + 1); }
-function zcolor(z, i){ return z.t === 2 ? cssVar('--mut') : ZCOL[i % ZCOL.length]; }
+function zname(z, i){ return z.name || (ZT[z.t] || ZT[1])[0] + (i + 1); }
+function zcolor(z, i){ return z.t === 2 ? cssVar('--mut') : z.t === 3 ? cssVar('--warn') : z.t === 4 ? cssVar('--ok') : ZCOL[i % ZCOL.length]; }
 // _s: numer strefy w module (stan na żywo przychodzi w tej kolejności);
 // niewyliczalne, więc nie trafia do zapisu ani porównania zmian
 function zTag(){ zones.forEach(function(z, i){ Object.defineProperty(z, '_s', { value:i, writable:true, configurable:true }); }); }
@@ -933,18 +949,18 @@ function zoneList(){
       '<i class="zc" style="background:' + zcolor(z, i) + '"></i>' +
       '<input class="input" value="' + esc(z.name) + '" placeholder="' + esc(zname({ t:z.t }, i)) + '" aria-label="Nazwa strefy" oninput="zName(' + i + ',this)" onclick="event.stopPropagation()" onfocus="zSelect(' + i + ')">' +
       '<select class="select" aria-label="Rodzaj strefy" onchange="zType(' + i + ',+this.value)" onclick="event.stopPropagation()">' +
-        '<option value="1"' + (z.t === 1 ? ' selected' : '') + '>obecność</option><option value="2"' + (z.t === 2 ? ' selected' : '') + '>pomijaj</option></select>' +
+        [1, 4, 3, 2].map(function(t){ return '<option value="' + t + '"' + (z.t === t ? ' selected' : '') + '>' + ZT[t][1] + '</option>'; }).join('') + '</select>' +
       '<span class="ota-chip zst" id="zs-' + i + '"></span>' +
       '<button type="button" class="zdel" title="Usuń strefę" aria-label="Usuń strefę" onclick="event.stopPropagation();zDel(' + i + ')">×</button></div>';
   }).join('');
-  $('z-add1').disabled = $('z-add2').disabled = zones.length >= 8;
+  ['z-add1', 'z-add2', 'z-add3', 'z-add4'].forEach(function(id){ $(id).disabled = zones.length >= 8; });
   zoneEdit(); zoneLive();
 }
 function zoneLive(){
   zones.forEach(function(z, i){
     var c = $('zs-' + i); if (!c) return;
     var s = zoneStatus(i);
-    if (z.t === 2) { c.className = 'ota-chip zst'; c.textContent = 'pomijana'; return; }
+    if (z.t !== 1) { c.className = 'ota-chip zst'; c.textContent = { 2:'pomijana', 3:'zakłócenia', 4:'drzwi' }[z.t]; return; }
     if (!s) { c.className = 'ota-chip zst'; c.textContent = z._s === undefined ? 'niezapisana' : '--'; return; }
     c.className = 'ota-chip zst' + (s[1] ? ' mem' : s[0] ? ' ok' : '');
     c.textContent = zStatusTxt(s);
@@ -1033,6 +1049,44 @@ function cfgFromInputs(){
   cfgInputs(el); roomState(); drawRoom();
 }
 
+// --- nauka pustego pokoju ---
+var learn = null, learnBits = null, learnT = null;
+function learnApply(j){
+  learn = j;
+  learnBits = null;
+  if (j.cells && j.bits) {
+    learnBits = new Uint8Array(j.bits.length / 2);
+    for (var i = 0; i < learnBits.length; i++) learnBits[i] = parseInt(j.bits.substr(i * 2, 2), 16);
+  }
+  var busy = j.state === 'wait' || j.state === 'run';
+  var c = $('l-chip'), m = $('l-msg');
+  c.className = 'ota-chip' + (busy ? ' new' : j.state === 'done' ? ' ok' : '');
+  c.textContent = { idle:'nie nauczono', wait:'wyjdź z pokoju', run:'nauka…', done:'nauczono', fail:'nieudana' }[j.state] || '--';
+  $('l-start').hidden = busy; $('l-cancel').hidden = !busy; $('l-clear').disabled = busy || !j.cells;
+  $('l-pbar').hidden = !busy;
+  if (busy) $('l-bar').style.width = Math.round((80 - j.left) / 80 * 100) + '%';
+  var txt = j.state === 'wait' ? 'Wyjdź z pokoju – nauka zacznie się za ' + (j.left - 60) + ' s. Zostaw drzwi tak, jak są zwykle.' :
+    j.state === 'run' ? 'Uczę się pustego pokoju… zostało ' + j.left + ' s. Nie wchodź do pokoju.' :
+    j.state === 'done' ? (j.cells ? 'Zaznaczono ' + j.cells + ' pól po 25 cm, w których radar widział „duchy” (pomarańczowe na planie).' : 'Radar nie widział nikogo w pustym pokoju – brak zakłóceń.') :
+    j.state === 'fail' ? 'Nauka nieudana – radar nie wysyłał danych.' : '';
+  m.hidden = !txt; m.className = 'msg' + (j.state === 'done' ? ' ok' : j.state === 'fail' ? ' err' : ''); m.textContent = txt;
+  if (busy && !learnT) learnT = setInterval(loadLearn, 1000);
+  if (!busy && learnT) { clearInterval(learnT); learnT = null; }
+  drawRoom();
+}
+async function loadLearn(){
+  try { learnApply(await (await fetch('/api/learn', { cache:'no-store' })).json()); } catch(e){}
+}
+async function learnCmd(a){
+  if (a === 'clear' && !confirm('Usunąć wynik nauki pustego pokoju?')) return;
+  try {
+    var r = await fetch('/api/learn', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:a }) });
+    var j = await r.json();
+    if (!r.ok || j.ok === false) throw new Error(j.error || 'Błąd');
+    learnApply(j);
+  } catch(e) { var m = $('l-msg'); m.hidden = false; m.className = 'msg err'; m.textContent = 'Nie udało się: ' + e.message; }
+}
+
 // --- rysowanie planu (Pomieszczenie: edycja, Pulpit: podgląd na żywo) ---
 function drawRoom(){
   drawPlan($('rc'), 'p-room', true);
@@ -1077,7 +1131,7 @@ function drawPlan(cv, page, edit){
     var a = P(z.x1, z.y1), b = P(z.x2, z.y2), w = b[0] - a[0], h = b[1] - a[1], col = zcolor(z, i), st = zoneStatus(i);
     g.save();
     g.beginPath(); g.rect(a[0], a[1], w, h); g.clip();
-    if (z.t === 2) {
+    if (z.t === 2 || z.t === 3) {
       g.fillStyle = col; g.globalAlpha = 0.07; g.fillRect(a[0], a[1], w, h);
       g.strokeStyle = col; g.globalAlpha = 0.35; g.lineWidth = 1;
       for (var k = -h; k < w; k += 9) { g.beginPath(); g.moveTo(a[0] + k, a[1] + h); g.lineTo(a[0] + k + h, a[1]); g.stroke(); }
@@ -1086,7 +1140,7 @@ function drawPlan(cv, page, edit){
     }
     g.restore();
     g.strokeStyle = col; g.lineWidth = edit && i === zsel ? 2.5 : 1.5;
-    if (st && st[1]) g.setLineDash([6, 4]);
+    if ((st && st[1]) || z.t === 4) g.setLineDash([6, 4]);
     g.strokeRect(a[0], a[1], w, h); g.setLineDash([]);
     g.save(); g.beginPath(); g.rect(a[0], a[1], w, h); g.clip();
     g.fillStyle = col; g.font = F; g.textAlign = 'left';
@@ -1094,6 +1148,19 @@ function drawPlan(cv, page, edit){
     if (st && z.t === 1) { g.font = '11px Segoe UI, system-ui, sans-serif'; g.fillStyle = st[0] ? txt : mut; g.fillText(zStatusTxt(st), a[0] + 6, a[1] + 30); }
     g.restore();
   });
+  // miejsca z odbiciami z nauki pustego pokoju (siatka w układzie radaru)
+  if (edit && learnBits) {
+    g.fillStyle = cssVar('--warn'); g.globalAlpha = 0.28;
+    var C = learn.cell, half = learn.nx * C / 2;
+    for (var cy = 0; cy < learn.ny; cy++) for (var cx = 0; cx < learn.nx; cx++) {
+      var c = cy * learn.nx + cx;
+      if (!(learnBits[c >> 3] & (1 << (c & 7)))) continue;
+      var x0 = cx * C - half, y0 = cy * C;
+      var q = [toRoom(x0, y0), toRoom(x0 + C, y0), toRoom(x0 + C, y0 + C), toRoom(x0, y0 + C)].map(function(v){ return P(v[0], v[1]); });
+      g.beginPath(); g.moveTo(q[0][0], q[0][1]); for (var k2 = 1; k2 < 4; k2++) g.lineTo(q[k2][0], q[k2][1]); g.closePath(); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
   g.restore();
   // ściany i wymiary
   g.strokeStyle = txt; g.lineWidth = 3; g.globalAlpha = 0.85;
@@ -1529,6 +1596,7 @@ async function reboot(){
   $('o-trail').checked = $('r-trail').checked = opt.trail;
   loadRoom();
   loadZones();
+  loadLearn();
   var first = location.hash.slice(1);
   go(first || 'pulpit');
   loadStatus().then(function(){

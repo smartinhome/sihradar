@@ -345,6 +345,77 @@ static void test_presence(void) {
     printf("Siedzaca osoba z szumem: odchylenie po filtrze do %.0f mm\n", hi2);
     CHECK(hi2 < 120);
 
+    // --- Zaklocenia, drzwi, zawieszone cele, nauka pustego pokoju ---
+    // Strefa zaklocen przy biurku (plan 2600..3600 x 1000..2000 = radar x -600..-1600)
+    pz_setup(&s);
+    s.zones[1] = (pz_zone_t){ 2600, 1000, 3600, 2000, PZ_ZONE_NOISE, "Monitory" };
+    clk = 1000;
+    frames(&s, 30, true, -1100, 1500, -1100, 1500, 0);   // duch pojawia sie przy monitorach
+    CHECK(s.t[0].state == PZ_T_NOISE && !s.room_tr.occ);
+    // osoba przychodzi z czystego miejsca i siada przy biurku - liczy sie
+    pz_setup(&s);
+    s.zones[1] = (pz_zone_t){ 2600, 1000, 3600, 2000, PZ_ZONE_NOISE, "Monitory" };
+    clk = 1000;
+    frames(&s, 10, true, 0, 3000, 0, 3000, 60);
+    frames(&s, 20, true, 0, 3000, -1100, 1500, 60);
+    frames(&s, 30, true, -1100, 1500, -1100, 1500, 0);
+    CHECK(s.t[0].state == PZ_T_OK && s.room_tr.n == 1);
+    // ...radar ja gubi na 5 s (pamiec), potem widzi znowu w tym samym miejscu
+    frames(&s, 50, false, 0, 0, 0, 0, 0);
+    CHECK(s.room_tr.latch);
+    frames(&s, 10, true, -1100, 1550, -1100, 1550, 0);
+    CHECK(s.t[0].state == PZ_T_OK && s.room_tr.n == 1 && !s.room_tr.latch);
+
+    // Nauka: duch w tym samym miejscu w pustym pokoju -> komorki zaklocen
+    pz_learn_t L;
+    pz_learn_reset(&L);
+    for (int k = 0; k < 600; k++) {
+        pz_raw_t g[3] = { { k % 3 == 0, (int16_t)(1200 + (k % 5) * 20), 2400, 0, 0 } };
+        pz_learn_feed(&L, g);
+    }
+    pz_setup(&s);
+    int cells = pz_learn_finish(&L, s.noise);
+    s.noise_on = cells > 0;
+    CHECK(cells >= 9 && cells <= 30);
+    CHECK(pz_noise_at(&s, 1250, 2400) && pz_noise_at(&s, 1250 + 250, 2400 + 250));  // z marginesem
+    CHECK(!pz_noise_at(&s, -1500, 2400));
+    clk = 1000;
+    frames(&s, 30, true, 1250, 2400, 1250, 2400, 0);
+    CHECK(s.t[0].state == PZ_T_NOISE && !s.room_tr.occ);
+
+    // Drzwi w dolnej scianie: wyjscie drzwiami gasi pokoj po 3 s, nie po 10 s
+    pz_setup(&s);
+    s.zones[1] = (pz_zone_t){ 1600, 3600, 2400, 4000, PZ_ZONE_DOOR, "Drzwi" };
+    clk = 1000;
+    frames(&s, 20, true, 0, 2000, 0, 3800, 90);
+    frames(&s, 35, false, 0, 0, 0, 0, 0);
+    CHECK(!s.room_tr.occ);
+    // ...a znikniecie w ruchu pod sciana bez drzwi = osoba nadal jest (pamiec)
+    pz_setup(&s);
+    s.zones[1] = (pz_zone_t){ 1600, 3600, 2400, 4000, PZ_ZONE_DOOR, "Drzwi" };
+    clk = 1000;
+    frames(&s, 20, true, 0, 2000, 1700, 2000, 90);         // do lewej sciany (x = 300)
+    frames(&s, 120, false, 0, 0, 0, 0, 0);
+    CHECK(s.room_tr.occ && s.room_tr.latch);
+    // Wejscie drzwiami liczy sie od razu (bez 0,4 s potwierdzania)
+    pz_setup(&s);
+    s.zones[1] = (pz_zone_t){ 1600, 3600, 2400, 4000, PZ_ZONE_DOOR, "Drzwi" };
+    clk = 1000;
+    frames(&s, 1, true, 0, 3800, 0, 3800, 50);
+    CHECK(s.t[0].state == PZ_T_OK && s.room_tr.occ);
+
+    // Zawieszony cel (identyczne wspolrzedne przez 3 min) to duch
+    pz_setup(&s);
+    clk = 1000;
+    frames(&s, 1790, true, 500, 2500, 500, 2500, 0);
+    CHECK(s.t[0].state == PZ_T_OK);
+    frames(&s, 20, true, 500, 2500, 500, 2500, 0);
+    CHECK(s.t[0].state == PZ_T_STUCK);
+    frames(&s, 120, true, 500, 2500, 500, 2500, 0);
+    CHECK(!s.room_tr.occ);
+    frames(&s, 5, true, 520, 2480, 520, 2480, 0);          // drgnal - znowu liczony
+    CHECK(s.t[0].state == PZ_T_OK);
+
     pz_cfg_t c;
     pz_cfg_default(&c);
     CHECK(pz_check_cfg(&c) == NULL);
@@ -353,6 +424,11 @@ static void test_presence(void) {
     pz_zone_t z = { 100, 100, 400, 900, PZ_ZONE_DETECT, "" };
     CHECK(pz_check_zone(&z, NULL) == NULL);
     z.x2 = 150;
+    CHECK(pz_check_zone(&z, NULL) != NULL);
+    z.x2 = 400;
+    z.type = PZ_ZONE_DOOR;
+    CHECK(pz_check_zone(&z, NULL) == NULL);
+    z.type = 9;
     CHECK(pz_check_zone(&z, NULL) != NULL);
 }
 
